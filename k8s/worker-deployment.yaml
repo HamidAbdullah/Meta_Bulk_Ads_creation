@@ -1,0 +1,30 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bulk-ads-worker
+  namespace: bulk-ads
+spec:
+  replicas: 5
+  selector:
+    matchLabels:
+      app: bulk-ads-worker
+  template:
+    metadata:
+      labels:
+        app: bulk-ads-worker
+    spec:
+      containers:
+        - name: worker
+          image: bulk-ads/api:latest
+          envFrom:
+            - configMapRef:
+                name: bulk-ads-config
+            - secretRef:
+                name: bulk-ads-secrets
+          resources:
+            requests:
+              memory: "1Gi"
+              cpu: "500m"
+            limits:
+              memory: "4Gi"
+              cpu: "2000m"

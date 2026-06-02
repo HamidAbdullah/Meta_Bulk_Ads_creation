@@ -1,0 +1,348 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+enum JobStatus {
+  PENDING
+  VALIDATING
+  VALIDATION_FAILED
+  QUEUED
+  PROCESSING
+  COMPLETED
+  PARTIALLY_FAILED
+  FAILED
+  CANCELLED
+}
+
+enum PublishStatus {
+  DRAFT
+  PUBLISH
+}
+
+enum AssetType {
+  SQUARE
+  STORY
+  LANDSCAPE
+}
+
+enum AssetUploadStatus {
+  PENDING
+  UPLOADING
+  UPLOADED
+  FAILED
+}
+
+enum CreativeStatus {
+  PENDING
+  CREATING
+  CREATED
+  FAILED
+}
+
+enum AdStatus {
+  PENDING
+  CREATING
+  CREATED
+  PUBLISHING
+  PUBLISHED
+  DRAFT
+  FAILED
+}
+
+enum ErrorCategory {
+  META_API
+  RATE_LIMIT
+  NETWORK
+  ASSET_UPLOAD
+  CREATIVE_CREATION
+  AD_CREATION
+  VALIDATION
+  UNKNOWN
+}
+
+enum LogLevel {
+  DEBUG
+  INFO
+  WARN
+  ERROR
+}
+
+model User {
+  id            String     @id @default(uuid())
+  email         String     @unique
+  passwordHash  String     @map("password_hash")
+  firstName     String?    @map("first_name")
+  lastName      String?    @map("last_name")
+  status        UserStatus @default(ACTIVE)
+  roleId        String     @map("role_id")
+  role          Role       @relation(fields: [roleId], references: [id])
+  refreshTokens RefreshToken[]
+  metaAccounts  MetaAccount[]
+  uploadJobs    UploadJob[]
+  auditLogs     AuditLog[]
+  createdAt     DateTime   @default(now()) @map("created_at")
+  updatedAt     DateTime   @updatedAt @map("updated_at")
+
+  @@map("users")
+}
+
+model Role {
+  id          String           @id @default(uuid())
+  name        String           @unique
+  description String?
+  users       User[]
+  permissions RolePermission[]
+  createdAt   DateTime         @default(now()) @map("created_at")
+  updatedAt   DateTime         @updatedAt @map("updated_at")
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String           @id @default(uuid())
+  code        String           @unique
+  description String?
+  roles       RolePermission[]
+  createdAt   DateTime         @default(now()) @map("created_at")
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       String     @map("role_id")
+  permissionId String     @map("permission_id")
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  token     String   @unique
+  userId    String   @map("user_id")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+model MetaAccount {
+  id              String      @id @default(uuid())
+  userId          String      @map("user_id")
+  user            User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  metaUserId      String      @map("meta_user_id")
+  metaAccountId   String      @map("meta_account_id")
+  accountName     String?     @map("account_name")
+  accessToken     String      @map("access_token")
+  tokenExpiresAt  DateTime?   @map("token_expires_at")
+  isActive        Boolean     @default(true) @map("is_active")
+  campaigns       Campaign[]
+  uploadJobs      UploadJob[]
+  createdAt       DateTime    @default(now()) @map("created_at")
+  updatedAt       DateTime    @updatedAt @map("updated_at")
+
+  @@unique([userId, metaAccountId])
+  @@map("meta_accounts")
+}
+
+model Campaign {
+  id            String    @id @default(uuid())
+  metaAccountId String    @map("meta_account_id")
+  metaAccount   MetaAccount @relation(fields: [metaAccountId], references: [id], onDelete: Cascade)
+  metaCampaignId String   @map("meta_campaign_id")
+  name          String
+  status        String?
+  adSets        AdSet[]
+  uploadJobs    UploadJob[]
+  syncedAt      DateTime? @map("synced_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  @@unique([metaAccountId, metaCampaignId])
+  @@map("campaigns")
+}
+
+model AdSet {
+  id           String   @id @default(uuid())
+  campaignId   String   @map("campaign_id")
+  campaign     Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  metaAdSetId  String   @map("meta_ad_set_id")
+  name         String
+  status       String?
+  uploadJobs   UploadJob[]
+  syncedAt     DateTime? @map("synced_at")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@unique([campaignId, metaAdSetId])
+  @@map("ad_sets")
+}
+
+model UploadJob {
+  id              String        @id @default(uuid())
+  userId          String        @map("user_id")
+  user            User          @relation(fields: [userId], references: [id])
+  metaAccountId   String        @map("meta_account_id")
+  metaAccount     MetaAccount   @relation(fields: [metaAccountId], references: [id])
+  campaignId      String        @map("campaign_id")
+  campaign        Campaign      @relation(fields: [campaignId], references: [id])
+  adSetId         String        @map("ad_set_id")
+  adSet           AdSet         @relation(fields: [adSetId], references: [id])
+  name            String
+  status          JobStatus     @default(PENDING)
+  publishStatus   PublishStatus @default(DRAFT) @map("publish_status")
+  primaryText     String        @map("primary_text")
+  headline        String
+  description     String
+  cta             String
+  destinationUrl  String        @map("destination_url")
+  totalCreatives  Int           @default(0) @map("total_creatives")
+  createdAds      Int           @default(0) @map("created_ads")
+  failedAds       Int           @default(0) @map("failed_ads")
+  validationReport Json?        @map("validation_report")
+  storagePath     String?       @map("storage_path")
+  startedAt       DateTime?     @map("started_at")
+  completedAt     DateTime?     @map("completed_at")
+  cancelledAt     DateTime?     @map("cancelled_at")
+  creativeGroups  CreativeGroup[]
+  jobLogs         JobLog[]
+  createdAt       DateTime      @default(now()) @map("created_at")
+  updatedAt       DateTime      @updatedAt @map("updated_at")
+
+  @@index([userId, status])
+  @@index([status, createdAt])
+  @@map("upload_jobs")
+}
+
+model CreativeGroup {
+  id           String         @id @default(uuid())
+  uploadJobId  String         @map("upload_job_id")
+  uploadJob    UploadJob      @relation(fields: [uploadJobId], references: [id], onDelete: Cascade)
+  index        String
+  status       CreativeStatus @default(PENDING)
+  assets       Asset[]
+  metaCreative MetaCreative?
+  metaAd       MetaAd?
+  createdAt    DateTime       @default(now()) @map("created_at")
+  updatedAt    DateTime       @updatedAt @map("updated_at")
+
+  @@unique([uploadJobId, index])
+  @@index([uploadJobId, status])
+  @@map("creative_groups")
+}
+
+model Asset {
+  id              String            @id @default(uuid())
+  creativeGroupId String            @map("creative_group_id")
+  creativeGroup   CreativeGroup     @relation(fields: [creativeGroupId], references: [id], onDelete: Cascade)
+  type            AssetType
+  filename        String
+  localPath       String?           @map("local_path")
+  storageKey      String?           @map("storage_key")
+  storageUrl      String?           @map("storage_url")
+  metaImageHash   String?           @map("meta_image_hash")
+  width           Int?
+  height          Int?
+  fileSize        Int?              @map("file_size")
+  uploadStatus    AssetUploadStatus @default(PENDING) @map("upload_status")
+  errorMessage    String?           @map("error_message")
+  createdAt       DateTime          @default(now()) @map("created_at")
+  updatedAt       DateTime          @updatedAt @map("updated_at")
+
+  @@map("assets")
+}
+
+model MetaCreative {
+  id              String        @id @default(uuid())
+  creativeGroupId String        @unique @map("creative_group_id")
+  creativeGroup   CreativeGroup @relation(fields: [creativeGroupId], references: [id], onDelete: Cascade)
+  metaCreativeId  String?       @map("meta_creative_id")
+  status          CreativeStatus @default(PENDING)
+  errorMessage    String?       @map("error_message")
+  createdAt       DateTime      @default(now()) @map("created_at")
+  updatedAt       DateTime      @updatedAt @map("updated_at")
+
+  @@map("meta_creatives")
+}
+
+model MetaAd {
+  id              String   @id @default(uuid())
+  creativeGroupId String   @unique @map("creative_group_id")
+  creativeGroup   CreativeGroup @relation(fields: [creativeGroupId], references: [id], onDelete: Cascade)
+  metaAdId        String?  @map("meta_ad_id")
+  status          AdStatus @default(PENDING)
+  errorMessage    String?  @map("error_message")
+  errorCategory   ErrorCategory? @map("error_category")
+  retryCount      Int      @default(0) @map("retry_count")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  @@map("meta_ads")
+}
+
+model JobLog {
+  id          String        @id @default(uuid())
+  uploadJobId String        @map("upload_job_id")
+  uploadJob   UploadJob     @relation(fields: [uploadJobId], references: [id], onDelete: Cascade)
+  level       LogLevel      @default(INFO)
+  category    String?
+  message     String
+  metadata    Json?
+  createdAt   DateTime      @default(now()) @map("created_at")
+
+  @@index([uploadJobId, createdAt])
+  @@map("job_logs")
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  userId     String?  @map("user_id")
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action     String
+  resource   String
+  resourceId String?  @map("resource_id")
+  metadata   Json?
+  ipAddress  String?  @map("ip_address")
+  userAgent  String?  @map("user_agent")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([userId, createdAt])
+  @@index([resource, resourceId])
+  @@map("audit_logs")
+}
+
+model SystemSetting {
+  id        String   @id @default(uuid())
+  key       String   @unique
+  value     Json
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("system_settings")
+}
+
+model DeadLetterJob {
+  id           String        @id @default(uuid())
+  queueName    String        @map("queue_name")
+  jobId        String        @map("job_id")
+  payload      Json
+  errorCategory ErrorCategory @map("error_category")
+  errorMessage String        @map("error_message")
+  attempts     Int           @default(0)
+  createdAt    DateTime      @default(now()) @map("created_at")
+
+  @@index([queueName, createdAt])
+  @@map("dead_letter_jobs")
+}

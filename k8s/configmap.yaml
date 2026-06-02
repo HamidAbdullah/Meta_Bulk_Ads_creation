@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: bulk-ads-config
+  namespace: bulk-ads
+data:
+  NODE_ENV: production
+  PORT: "4000"
+  REDIS_HOST: redis
+  REDIS_PORT: "6379"
+  STORAGE_PROVIDER: s3
+  META_API_VERSION: v21.0
+  META_RATE_LIMIT_MS: "100"
+  CORS_ORIGIN: https://bulkads.example.com
+  WEB_URL: https://bulkads.example.com

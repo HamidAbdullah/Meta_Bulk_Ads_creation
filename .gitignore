@@ -1,0 +1,17 @@
+node_modules
+apps/api/prisma/dev.db
+apps/api/prisma/dev.db-journal
+dist
+.next
+.env
+.env.local
+.env.*.local
+*.log
+coverage
+.turbo
+.DS_Store
+uploads/*
+!uploads/.gitkeep
+*.pem
+.idea
+.vscode
