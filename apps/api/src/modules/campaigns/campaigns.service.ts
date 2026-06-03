@@ -1,0 +1,181 @@
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { CampaignSource, BudgetStrategy } from '@prisma/client';
+import {
+  CONVERSION_LOCATIONS,
+  mapObjectiveToMeta,
+  parseMetaApiError,
+  resolveAdSetMetaParams,
+  SPECIAL_AD_CATEGORIES,
+  type CampaignObjectiveKey,
+} from '@bulk-ads/shared';
+import { PrismaService } from '../../prisma/prisma.service';
+import { MetaService } from '../meta/meta.service';
+import { MetaApiService } from '../meta/meta-api.service';
+import { CreateAdSetDto, CreateCampaignDto } from './dto/create-campaign.dto';
+
+@Injectable()
+export class CampaignsService {
+  constructor(
+    private prisma: PrismaService,
+    private metaService: MetaService,
+    private metaApi: MetaApiService,
+  ) {}
+
+  async listAll(userId: string, metaAccountDbId?: string) {
+    const accounts = await this.metaService.listAccounts(userId);
+    const accountIds = metaAccountDbId
+      ? accounts.filter((a) => a.id === metaAccountDbId).map((a) => a.id)
+      : accounts.map((a) => a.id);
+
+    return this.prisma.campaign.findMany({
+      where: { metaAccountId: { in: accountIds } },
+      include: {
+        metaAccount: { select: { accountName: true, metaAccountId: true } },
+        _count: { select: { adSets: true, uploadJobs: true } },
+      },
+      orderBy: { updatedAt: 'desc' },
+    });
+  }
+
+  async createCampaign(userId: string, dto: CreateCampaignDto) {
+    const account = await this.prisma.metaAccount.findFirst({
+      where: { id: dto.metaAccountId, userId, isActive: true },
+    });
+    if (!account) throw new NotFoundException('Meta account not found');
+
+    const special = SPECIAL_AD_CATEGORIES.find((s) => s.value === dto.specialAdCategory);
+    const metaObjective = mapObjectiveToMeta(dto.objective as CampaignObjectiveKey);
+    const token = await this.metaService.getAccessToken(account.id);
+
+    let created: { id: string };
+    try {
+      created = await this.metaApi.createCampaign(token, account.metaAccountId, {
+        name: dto.name,
+        objective: metaObjective,
+        status: dto.status,
+        specialAdCategories: special?.meta ? [...special.meta] : [],
+        budgetStrategy: dto.budgetStrategy,
+        isAdsetBudgetSharingEnabled: dto.isAdsetBudgetSharingEnabled ?? false,
+        dailyBudget:
+          dto.budgetStrategy === 'CBO' && dto.campaignDailyBudget != null
+            ? Math.round(dto.campaignDailyBudget * 100)
+            : undefined,
+      });
+    } catch (err) {
+      const friendly = parseMetaApiError(err as Error);
+      throw new BadRequestException(
+        friendly.fix ? `${friendly.message} ${friendly.fix}` : friendly.message,
+      );
+    }
+
+    return this.prisma.campaign.create({
+      data: {
+        metaAccountId: account.id,
+        metaCampaignId: created.id,
+        name: dto.name,
+        status: dto.status,
+        objective: metaObjective,
+        source: CampaignSource.PLATFORM,
+        buyingType: 'AUCTION',
+        budgetStrategy: dto.budgetStrategy as BudgetStrategy,
+        specialAdCategory: dto.specialAdCategory,
+        builderConfig: {
+          uiObjective: dto.objective,
+          isAdsetBudgetSharingEnabled: dto.isAdsetBudgetSharingEnabled ?? false,
+          campaignDailyBudget: dto.campaignDailyBudget,
+        },
+        syncedAt: new Date(),
+      },
+    });
+  }
+
+  async createAdSet(userId: string, dto: CreateAdSetDto) {
+    const campaign = await this.prisma.campaign.findFirst({
+      where: { id: dto.campaignId },
+      include: { metaAccount: true },
+    });
+    if (!campaign || campaign.metaAccount.userId !== userId) {
+      throw new NotFoundException('Campaign not found');
+    }
+
+    const conv = CONVERSION_LOCATIONS.find((c) => c.value === dto.conversionLocation);
+    if (!conv) throw new BadRequestException('Invalid conversion location');
+
+    const token = await this.metaService.getAccessToken(campaign.metaAccountId);
+    const budgetCents = Math.round(dto.budgetAmount * 100);
+
+    const targeting = this.buildTargeting(dto.builderConfig);
+    const metaParams = resolveAdSetMetaParams({
+      campaignObjective: campaign.objective,
+      conversionLocation: dto.conversionLocation,
+      pixelId: dto.pixelId,
+      conversionEvent: dto.conversionEvent,
+    });
+
+    const minBudgetCents = 100;
+    if (budgetCents < minBudgetCents) {
+      throw new BadRequestException(
+        `Daily/lifetime budget must be at least ${minBudgetCents / 100} in account currency.`,
+      );
+    }
+
+    let created: { id: string };
+    try {
+      created = await this.metaApi.createAdSet(token, campaign.metaAccount.metaAccountId, {
+        name: dto.name,
+        campaignId: campaign.metaCampaignId,
+        optimizationGoal: metaParams.optimizationGoal,
+        destinationType: metaParams.destinationType,
+        billingEvent: metaParams.billingEvent,
+        status: 'PAUSED',
+        dailyBudget: dto.budgetType === 'DAILY' ? budgetCents : undefined,
+        lifetimeBudget: dto.budgetType === 'LIFETIME' ? budgetCents : undefined,
+        targeting,
+        promotedObject: metaParams.promotedObject,
+        bidStrategy: 'LOWEST_COST_WITHOUT_CAP',
+      });
+    } catch (err) {
+      const friendly = parseMetaApiError(err as Error);
+      const detail = friendly.title ? `${friendly.title}: ${friendly.message}` : friendly.message;
+      throw new BadRequestException(
+        friendly.fix ? `${detail} — ${friendly.fix}` : detail,
+      );
+    }
+
+    return this.prisma.adSet.create({
+      data: {
+        campaignId: campaign.id,
+        metaAdSetId: created.id,
+        name: dto.name,
+        status: 'PAUSED',
+        source: CampaignSource.PLATFORM,
+        optimizationGoal: metaParams.optimizationGoal,
+        destinationType: metaParams.destinationType ?? conv.destinationType,
+        budgetType: dto.budgetType,
+        budgetAmount: budgetCents,
+        builderConfig: (dto.builderConfig ?? {}) as object,
+      },
+    });
+  }
+
+  async getPixels(userId: string, metaAccountDbId: string) {
+    const account = await this.prisma.metaAccount.findFirst({
+      where: { id: metaAccountDbId, userId, isActive: true },
+    });
+    if (!account) throw new NotFoundException('Meta account not found');
+    const token = await this.metaService.getAccessToken(account.id);
+    return this.metaApi.getPixels(token, account.metaAccountId);
+  }
+
+  private buildTargeting(config?: Record<string, unknown>): Record<string, unknown> {
+    const geo = (config?.locations as string[]) ?? ['US'];
+    const ageMin = (config?.ageMin as number) ?? 18;
+    const ageMax = (config?.ageMax as number) ?? 65;
+    return {
+      geo_locations: { countries: geo },
+      age_min: ageMin,
+      age_max: ageMax,
+      targeting_automation: { advantage_audience: 1 },
+    };
+  }
+}

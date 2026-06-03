@@ -24,6 +24,7 @@ const STEPS = [
   'Ad Content',
   'Upload Folder',
   'Validation',
+  'Review',
   'Launch',
 ];
 
@@ -654,15 +655,69 @@ export default function UploadJobPage() {
         </Card>
       )}
 
-      {w.step === 8 && (
+      {w.step === 8 && report && (
         <Card>
-          <CardHeader><CardTitle>Step 8: Launch Upload</CardTitle></CardHeader>
+          <CardHeader>
+            <CardTitle>Step 8: Review &amp; confirm</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="grid sm:grid-cols-2 gap-4 text-sm">
+              <div className="rounded-lg border p-4 space-y-2 bg-muted/20">
+                <p className="font-semibold">Campaign</p>
+                <p>{selectedCampaign?.name ?? '—'}</p>
+                <p className="text-muted-foreground text-xs">Objective: {selectedCampaign?.objective ?? '—'}</p>
+              </div>
+              <div className="rounded-lg border p-4 space-y-2 bg-muted/20">
+                <p className="font-semibold">Ad set</p>
+                <p>{selectedAdSet?.name ?? adSets?.find((a) => a.id === w.adSetId)?.name ?? '—'}</p>
+                {selectedAdSet?.optimizationGoal && (
+                  <p className="text-muted-foreground text-xs">
+                    Optimization: {selectedAdSet.optimizationGoal}
+                    {selectedAdSet.destinationType ? ` · ${selectedAdSet.destinationType}` : ''}
+                  </p>
+                )}
+              </div>
+            </div>
+            <div className="rounded-lg border p-4 space-y-2 text-sm bg-muted/20">
+              <p className="font-semibold">Ads summary</p>
+              <p>Creative count: <strong>{report.totalCreatives}</strong></p>
+              <p>Estimated ads: <strong>{report.validCount}</strong></p>
+              <p>Destination: <strong>{w.destinationUrl}</strong></p>
+              <p>CTA: <strong>{w.cta}</strong></p>
+              <p>Publish mode: <strong>{w.publishStatus === 'PUBLISH' ? 'Publish live' : 'Save as draft'}</strong></p>
+            </div>
+            <div className="rounded-lg border p-4 text-sm">
+              <p className="font-semibold mb-2">Validation report</p>
+              <p className={report.valid ? 'text-green-600' : 'text-destructive'}>
+                {report.valid ? 'All checks passed' : 'Fix validation issues before launch'}
+              </p>
+              {report.objectiveMessage && (
+                <p className="text-destructive mt-2">{report.objectiveMessage}</p>
+              )}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              By launching, you confirm this bulk upload will create ads on Meta using the settings above.
+            </p>
+            <div className="flex gap-2">
+              <Button variant="outline" onClick={w.prevStep}>Back</Button>
+              <Button onClick={w.nextStep} disabled={!report.valid}>Confirm &amp; continue</Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {w.step === 9 && (
+        <Card>
+          <CardHeader><CardTitle>Step 9: Launch upload</CardTitle></CardHeader>
           <CardContent className="space-y-4">
             <p>Ready to process {report?.totalCreatives ?? 0} creatives.</p>
             {formError && <p className="text-sm text-destructive">{formError}</p>}
-            <Button onClick={() => launch.mutate()} disabled={launch.isPending || !report?.valid}>
-              {launch.isPending ? 'Launching...' : 'Launch Bulk Upload'}
-            </Button>
+            <div className="flex gap-2">
+              <Button variant="outline" onClick={w.prevStep}>Back</Button>
+              <Button onClick={() => launch.mutate()} disabled={launch.isPending || !report?.valid}>
+                {launch.isPending ? 'Launching...' : 'Launch bulk upload'}
+              </Button>
+            </div>
           </CardContent>
         </Card>
       )}

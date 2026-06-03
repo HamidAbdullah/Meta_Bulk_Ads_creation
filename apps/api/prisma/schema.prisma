@@ -83,6 +83,16 @@ enum LogLevel {
   ERROR
 }
 
+enum CampaignSource {
+  SYNCED
+  PLATFORM
+}
+
+enum BudgetStrategy {
+  CBO
+  ABO
+}
+
 model User {
   id            String     @id @default(uuid())
   email         String     @unique
@@ -166,34 +176,45 @@ model MetaAccount {
 }
 
 model Campaign {
-  id            String    @id @default(uuid())
-  metaAccountId String    @map("meta_account_id")
-  metaAccount   MetaAccount @relation(fields: [metaAccountId], references: [id], onDelete: Cascade)
-  metaCampaignId String   @map("meta_campaign_id")
-  name          String
-  status        String?
-  objective     String?
-  adSets        AdSet[]
-  uploadJobs    UploadJob[]
-  syncedAt      DateTime? @map("synced_at")
-  createdAt     DateTime  @default(now()) @map("created_at")
+  id                 String         @id @default(uuid())
+  metaAccountId      String         @map("meta_account_id")
+  metaAccount        MetaAccount    @relation(fields: [metaAccountId], references: [id], onDelete: Cascade)
+  metaCampaignId     String         @map("meta_campaign_id")
+  name               String
+  status             String?
+  objective          String?
+  source             CampaignSource @default(SYNCED) @map("source")
+  buyingType         String?        @default("AUCTION") @map("buying_type")
+  budgetStrategy     BudgetStrategy? @map("budget_strategy")
+  specialAdCategory  String?        @map("special_ad_category")
+  builderConfig      Json?          @map("builder_config")
+  adSets             AdSet[]
+  uploadJobs         UploadJob[]
+  syncedAt           DateTime?      @map("synced_at")
+  createdAt          DateTime       @default(now()) @map("created_at")
+  updatedAt          DateTime       @default(now()) @updatedAt @map("updated_at")
 
   @@unique([metaAccountId, metaCampaignId])
   @@map("campaigns")
 }
 
 model AdSet {
-  id           String   @id @default(uuid())
-  campaignId   String   @map("campaign_id")
-  campaign     Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
-  metaAdSetId  String   @map("meta_ad_set_id")
+  id                String         @id @default(uuid())
+  campaignId        String         @map("campaign_id")
+  campaign          Campaign       @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  metaAdSetId       String         @map("meta_ad_set_id")
   name              String
   status            String?
-  optimizationGoal  String?  @map("optimization_goal")
-  destinationType   String?  @map("destination_type")
+  source            CampaignSource @default(SYNCED) @map("source")
+  optimizationGoal  String?        @map("optimization_goal")
+  destinationType   String?        @map("destination_type")
+  budgetType        String?        @map("budget_type")
+  budgetAmount      Int?           @map("budget_amount")
+  builderConfig     Json?          @map("builder_config")
   uploadJobs        UploadJob[]
-  syncedAt     DateTime? @map("synced_at")
-  createdAt    DateTime @default(now()) @map("created_at")
+  syncedAt          DateTime?      @map("synced_at")
+  createdAt         DateTime       @default(now()) @map("created_at")
+  updatedAt         DateTime       @default(now()) @updatedAt @map("updated_at")
 
   @@unique([campaignId, metaAdSetId])
   @@map("ad_sets")

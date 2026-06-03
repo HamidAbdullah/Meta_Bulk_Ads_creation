@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Param, Query, Body } from '@nestjs/common';
+import { Controller, Get, Post, Param, Query, Body, ParseIntPipe, DefaultValuePipe } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { JobStatus } from '@prisma/client';
 import { JobsService } from './jobs.service';
@@ -25,8 +25,8 @@ export class JobsController {
   findAll(
     @CurrentUser() user: AuthUser,
     @Query('status') status?: JobStatus,
-    @Query('page') page?: number,
-    @Query('limit') limit?: number,
+    @Query('page', new DefaultValuePipe(1), ParseIntPipe) page?: number,
+    @Query('limit', new DefaultValuePipe(20), ParseIntPipe) limit?: number,
   ) {
     return this.jobsService.findAll(user.id, user.roleName, { status, page, limit });
   }

@@ -23,7 +23,7 @@ export interface WizardState {
   reset: () => void;
 }
 
-const WIZARD_MAX_STEP = 8;
+const WIZARD_MAX_STEP = 9;
 
 const initial = {
   step: 1,

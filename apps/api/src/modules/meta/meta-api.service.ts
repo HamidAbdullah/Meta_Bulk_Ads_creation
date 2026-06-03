@@ -180,6 +180,109 @@ export class MetaApiService {
     }
   }
 
+  async createCampaign(
+    accessToken: string,
+    adAccountId: string,
+    params: {
+      name: string;
+      objective: string;
+      status: 'ACTIVE' | 'PAUSED';
+      specialAdCategories?: string[];
+      buyingType?: string;
+      /** ABO = ad set budgets; CBO = campaign budget (optional dailyBudget cents) */
+      budgetStrategy?: 'CBO' | 'ABO';
+      dailyBudget?: number;
+      isAdsetBudgetSharingEnabled?: boolean;
+    },
+  ): Promise<{ id: string }> {
+    if (isMockMeta()) {
+      return { id: `mock_campaign_${Date.now()}` };
+    }
+    const accountId = adAccountId.startsWith('act_') ? adAccountId : `act_${adAccountId}`;
+    const body: Record<string, string> = {
+      name: params.name,
+      objective: params.objective,
+      status: params.status,
+      buying_type: params.buyingType ?? 'AUCTION',
+      special_ad_categories: JSON.stringify(params.specialAdCategories ?? []),
+    };
+
+    const useCampaignBudget = params.budgetStrategy === 'CBO' && params.dailyBudget != null;
+    if (useCampaignBudget) {
+      body.daily_budget = String(params.dailyBudget);
+    } else {
+      // Required by Meta for ABO (no campaign-level budget)
+      const sharing = params.isAdsetBudgetSharingEnabled ?? false;
+      body.is_adset_budget_sharing_enabled = sharing ? 'true' : 'false';
+    }
+
+    const data = await this.graphPost<{ id: string }>(accessToken, `${accountId}/campaigns`, body);
+    return { id: data.id };
+  }
+
+  async createAdSet(
+    accessToken: string,
+    adAccountId: string,
+    params: {
+      name: string;
+      campaignId: string;
+      optimizationGoal: string;
+      billingEvent?: string;
+      dailyBudget?: number;
+      lifetimeBudget?: number;
+      status: 'ACTIVE' | 'PAUSED';
+      targeting: Record<string, unknown>;
+      destinationType?: string;
+      promotedObject?: Record<string, unknown>;
+      /** Default LOWEST_COST_WITHOUT_CAP — automatic bidding without a bid cap */
+      bidStrategy?: string;
+      bidAmount?: number;
+    },
+  ): Promise<{ id: string }> {
+    if (isMockMeta()) {
+      return { id: `mock_adset_${Date.now()}` };
+    }
+    const accountId = adAccountId.startsWith('act_') ? adAccountId : `act_${adAccountId}`;
+    const bidStrategy = params.bidStrategy ?? 'LOWEST_COST_WITHOUT_CAP';
+    const body: Record<string, string> = {
+      name: params.name,
+      campaign_id: params.campaignId,
+      optimization_goal: params.optimizationGoal,
+      billing_event: params.billingEvent ?? 'IMPRESSIONS',
+      bid_strategy: bidStrategy,
+      status: params.status,
+      targeting: JSON.stringify(params.targeting),
+    };
+    if (params.bidAmount != null && bidStrategy !== 'LOWEST_COST_WITHOUT_CAP') {
+      body.bid_amount = String(params.bidAmount);
+    }
+    if (params.dailyBudget) body.daily_budget = String(params.dailyBudget);
+    if (params.lifetimeBudget) body.lifetime_budget = String(params.lifetimeBudget);
+    // OUTCOME (ODAX) campaigns reject legacy destination_type — omit unless explicitly set
+    if (params.destinationType) body.destination_type = params.destinationType;
+    if (params.promotedObject && Object.keys(params.promotedObject).length > 0) {
+      body.promoted_object = JSON.stringify(params.promotedObject);
+    }
+    // Meta requires a start time for new ad sets
+    body.start_time = String(Math.floor(Date.now() / 1000) + 60);
+
+    const data = await this.graphPost<{ id: string }>(accessToken, `${accountId}/adsets`, body);
+    return { id: data.id };
+  }
+
+  async getPixels(accessToken: string, adAccountId: string): Promise<{ id: string; name: string }[]> {
+    if (isMockMeta()) {
+      return [{ id: 'mock_pixel_1', name: 'Demo Pixel' }];
+    }
+    const accountId = adAccountId.startsWith('act_') ? adAccountId : `act_${adAccountId}`;
+    const data = await this.graphGet<{ data: { id: string; name: string }[] }>(
+      accessToken,
+      `${accountId}/adspixels`,
+      { fields: 'id,name', limit: '100' },
+    );
+    return data.data ?? [];
+  }
+
   async uploadImage(
     accessToken: string,
     adAccountId: string,

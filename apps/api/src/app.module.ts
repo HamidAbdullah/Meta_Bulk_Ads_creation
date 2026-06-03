@@ -9,6 +9,8 @@ import { PrismaModule } from './prisma/prisma.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { UsersModule } from './modules/users/users.module';
 import { MetaModule } from './modules/meta/meta.module';
+import { CampaignsModule } from './modules/campaigns/campaigns.module';
+import { CreativesModule } from './modules/creatives/creatives.module';
 import { JobsModule } from './modules/jobs/jobs.module';
 import { UploadModule } from './modules/upload/upload.module';
 import { ValidationModule } from './modules/validation/validation.module';
@@ -57,6 +59,8 @@ import { isLocalDev, isSyncQueue } from './config/local.config';
     AuthModule,
     UsersModule,
     MetaModule,
+    CampaignsModule,
+    CreativesModule,
     JobsModule,
     UploadModule,
     ValidationModule,

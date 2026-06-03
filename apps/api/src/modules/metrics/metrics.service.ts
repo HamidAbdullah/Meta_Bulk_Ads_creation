@@ -9,7 +9,9 @@ export class MetricsService {
   async getDashboard(userId: string, roleName: string) {
     const where = roleName === 'ADMIN' ? {} : { userId };
 
-    const [total, active, completed, failed, adsSum] = await Promise.all([
+    const accountWhere = roleName === 'ADMIN' ? {} : { userId };
+    const [total, active, completed, failed, adsSum, totalCampaigns, totalAdSets, recentJobs] =
+      await Promise.all([
       this.prisma.uploadJob.count({ where }),
       this.prisma.uploadJob.count({
         where: { ...where, status: { in: [JobStatus.PROCESSING, JobStatus.QUEUED, JobStatus.VALIDATING] } },
@@ -19,6 +21,26 @@ export class MetricsService {
         where: { ...where, status: { in: [JobStatus.FAILED, JobStatus.PARTIALLY_FAILED] } },
       }),
       this.prisma.uploadJob.aggregate({ where, _sum: { createdAds: true, failedAds: true, totalCreatives: true } }),
+      this.prisma.campaign.count({
+        where: { metaAccount: accountWhere },
+      }),
+      this.prisma.adSet.count({
+        where: { campaign: { metaAccount: accountWhere } },
+      }),
+      this.prisma.uploadJob.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        take: 10,
+        select: {
+          id: true,
+          name: true,
+          status: true,
+          createdAds: true,
+          failedAds: true,
+          totalCreatives: true,
+          createdAt: true,
+        },
+      }),
     ]);
 
     const created = adsSum._sum.createdAds ?? 0;
@@ -59,9 +81,12 @@ export class MetricsService {
       activeJobs: active,
       completedJobs: completed,
       failedJobs: failed,
+      totalCampaigns,
+      totalAdSets,
       totalAdsCreated: created,
       uploadSuccessRate: successRate,
       charts: { dailyUploads },
+      recentActivity: recentJobs,
     };
   }
 }

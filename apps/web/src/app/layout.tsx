@@ -6,13 +6,13 @@ import { Providers } from '@/components/providers';
 const inter = Inter({ subsets: ['latin'] });
 
 export const metadata: Metadata = {
-  title: 'Meta Ads Bulk Upload',
-  description: 'Bulk create Meta ads from creative folders',
+  title: 'Bulk Ads — Meta Ad Studio',
+  description: 'Bulk Meta ad creation for agencies',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <body className={inter.className}>
         <Providers>{children}</Providers>
       </body>

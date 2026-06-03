@@ -2,53 +2,125 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
+import {
+  LayoutDashboard,
+  Megaphone,
+  Upload,
+  ImageIcon,
+  Settings,
+  ScrollText,
+  Plug,
+  Users,
+  Moon,
+  Sun,
+  Zap,
+} from 'lucide-react';
 import { useAuthStore } from '@/stores/auth-store';
+import { useTheme } from '@/components/theme-provider';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
 const nav = [
-  { href: '/dashboard', label: 'Dashboard' },
-  { href: '/upload-job', label: 'New Upload' },
-  { href: '/jobs', label: 'Jobs' },
-  { href: '/connect-meta', label: 'Meta' },
-  { href: '/settings', label: 'Settings' },
-  { href: '/users', label: 'Users', admin: true },
+  { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { href: '/campaigns', label: 'Campaigns', icon: Megaphone },
+  { href: '/jobs', label: 'Bulk Upload Jobs', icon: Upload },
+  { href: '/creatives', label: 'Creatives', icon: ImageIcon },
+  { href: '/settings', label: 'Settings', icon: Settings },
+  { href: '/logs', label: 'Logs', icon: ScrollText },
+];
+
+const secondaryNav = [
+  { href: '/upload-job', label: 'New bulk upload', icon: Zap },
+  { href: '/connect-meta', label: 'Meta connection', icon: Plug },
+  { href: '/users', label: 'Users', icon: Users, admin: true },
 ];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const { user, logout } = useAuthStore();
+  const { theme, toggle } = useTheme();
   const isAdmin = user?.roleName === 'ADMIN';
 
   return (
-    <div className="min-h-screen flex">
-      <aside className="w-64 border-r bg-card p-4 flex flex-col">
-        <div className="font-bold text-lg mb-8 px-2">Bulk Ads</div>
-        <nav className="flex-1 space-y-1">
-          {nav
-            .filter((n) => !n.admin || isAdmin)
-            .map((item) => (
+    <div className="min-h-screen flex bg-background">
+      <aside className="w-64 border-r border-border/60 bg-card/50 backdrop-blur flex flex-col shrink-0">
+        <div className="px-5 py-5 border-b border-border/60">
+          <div className="flex items-center gap-2">
+            <div className="h-8 w-8 rounded-lg bg-[#1877F2] flex items-center justify-center text-white font-bold text-sm">
+              M
+            </div>
+            <div>
+              <p className="font-semibold text-sm leading-tight">Bulk Ads</p>
+              <p className="text-[10px] text-muted-foreground">Meta Ad Studio</p>
+            </div>
+          </div>
+        </div>
+        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+          {nav.map((item) => {
+            const Icon = item.icon;
+            const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+            return (
               <Link
                 key={item.href}
                 href={item.href}
                 className={cn(
-                  'block px-3 py-2 rounded-md text-sm',
-                  pathname.startsWith(item.href) ? 'bg-primary text-primary-foreground' : 'hover:bg-muted',
+                  'flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors',
+                  active
+                    ? 'bg-[#1877F2]/10 text-[#1877F2] dark:text-[#4d9fff]'
+                    : 'text-muted-foreground hover:bg-muted hover:text-foreground',
                 )}
               >
+                <Icon className="h-4 w-4 shrink-0" />
                 {item.label}
               </Link>
-            ))}
+            );
+          })}
+          <div className="pt-4 pb-1 px-3 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+            Actions
+          </div>
+          {secondaryNav
+            .filter((n) => !n.admin || isAdmin)
+            .map((item) => {
+              const Icon = item.icon;
+              const active = pathname.startsWith(item.href);
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className={cn(
+                    'flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors',
+                    active ? 'bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted',
+                  )}
+                >
+                  <Icon className="h-4 w-4" />
+                  {item.label}
+                </Link>
+              );
+            })}
         </nav>
-        <div className="border-t pt-4 text-sm text-muted-foreground px-2">
-          <p className="truncate">{user?.email}</p>
-          <Button variant="ghost" size="sm" className="mt-2 w-full" onClick={() => { logout(); router.push('/login'); }}>
+        <div className="border-t border-border/60 p-4 space-y-2">
+          <Button variant="ghost" size="sm" className="w-full justify-start gap-2" onClick={toggle}>
+            {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            {theme === 'dark' ? 'Light mode' : 'Dark mode'}
+          </Button>
+          <p className="text-xs text-muted-foreground truncate px-1">{user?.email}</p>
+          <Button
+            variant="outline"
+            size="sm"
+            className="w-full"
+            onClick={() => {
+              logout();
+              router.push('/login');
+            }}
+          >
             Sign out
           </Button>
         </div>
       </aside>
-      <main className="flex-1 p-8 overflow-auto">{children}</main>
+      <main className="flex-1 overflow-auto">
+        <div className="max-w-7xl mx-auto p-6 md:p-8">{children}</div>
+      </main>
     </div>
   );
 }

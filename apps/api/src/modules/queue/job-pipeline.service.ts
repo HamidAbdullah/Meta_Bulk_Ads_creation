@@ -7,6 +7,7 @@ import { MetaApiService } from '../meta/meta-api.service';
 import { MetaService } from '../meta/meta.service';
 import { JobProgressGateway } from '../websocket/job-progress.gateway';
 import { toJobProgress } from '../jobs/job-progress.util';
+import { parseMetaApiError } from '@bulk-ads/shared';
 
 @Injectable()
 export class JobPipelineService {
@@ -147,14 +148,18 @@ export class JobPipelineService {
   }
 
   private async handleFailure(jobId: string, creativeGroupId: string, category: string, error: Error) {
-    this.logger.error({ jobId, creativeGroupId, error: error.message });
+    const friendly = parseMetaApiError(error);
+    const message = friendly.fix
+      ? `${friendly.title}: ${friendly.message} — ${friendly.fix}`
+      : `${friendly.title}: ${friendly.message}`;
+    this.logger.error({ jobId, creativeGroupId, error: message, code: friendly.code });
     await this.prisma.metaAd.upsert({
       where: { creativeGroupId },
-      update: { status: 'FAILED', errorMessage: error.message, errorCategory: category as never },
+      update: { status: 'FAILED', errorMessage: message, errorCategory: category as never },
       create: {
         creativeGroupId,
         status: 'FAILED',
-        errorMessage: error.message,
+        errorMessage: message,
         errorCategory: category as never,
       },
     });

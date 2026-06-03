@@ -1,0 +1,32 @@
+import { Injectable } from '@nestjs/common';
+import { PrismaService } from '../../prisma/prisma.service';
+
+@Injectable()
+export class CreativesService {
+  constructor(private prisma: PrismaService) {}
+
+  async list(userId: string, roleName: string, page = 1, limit = 50) {
+    const jobWhere = roleName === 'ADMIN' ? {} : { userId };
+    const pageNum = Math.max(1, Number(page) || 1);
+    const limitNum = Math.min(Math.max(1, Number(limit) || 50), 200);
+    const skip = (pageNum - 1) * limitNum;
+
+    const [items, total] = await Promise.all([
+      this.prisma.creativeGroup.findMany({
+        where: { uploadJob: jobWhere },
+        skip,
+        take: limitNum,
+        orderBy: { createdAt: 'desc' },
+        include: {
+          uploadJob: { select: { id: true, name: true, status: true } },
+          metaCreative: { select: { metaCreativeId: true, status: true, errorMessage: true } },
+          metaAd: { select: { status: true, errorMessage: true } },
+          assets: { select: { type: true, filename: true, uploadStatus: true } },
+        },
+      }),
+      this.prisma.creativeGroup.count({ where: { uploadJob: jobWhere } }),
+    ]);
+
+    return { items, total, page: pageNum, limit: limitNum };
+  }
+}

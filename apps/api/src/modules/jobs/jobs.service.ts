@@ -54,8 +54,9 @@ export class JobsService {
   }
 
   async findAll(userId: string, roleName: string, query: { status?: JobStatus; page?: number; limit?: number }) {
-    const page = query.page ?? 1;
-    const limit = Math.min(query.limit ?? 20, 100);
+    const page = Math.max(1, Number(query.page) || 1);
+    const limit = Math.min(Math.max(1, Number(query.limit) || 20), 100);
+    const skip = (page - 1) * limit;
     const where = roleName === 'ADMIN' ? {} : { userId };
     if (query.status) Object.assign(where, { status: query.status });
 
@@ -63,7 +64,7 @@ export class JobsService {
       this.prisma.uploadJob.findMany({
         where,
         orderBy: { createdAt: 'desc' },
-        skip: (page - 1) * limit,
+        skip,
         take: limit,
         include: {
           campaign: { select: { name: true } },
