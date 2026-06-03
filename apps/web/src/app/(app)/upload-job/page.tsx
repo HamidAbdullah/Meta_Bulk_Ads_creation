@@ -62,9 +62,18 @@ export default function UploadJobPage() {
   const { data: accounts } = useQuery({
     queryKey: ['meta-accounts'],
     queryFn: () =>
-      api.get<{ id: string; accountName: string; metaAccountId: string }[]>('/meta/accounts', token),
+      api.get<{ id: string; accountName: string; metaAccountId: string; isSelected?: boolean }[]>(
+        '/meta/accounts',
+        token,
+      ),
     enabled: w.step >= 2 && !!token,
   });
+
+  useEffect(() => {
+    if (!accounts?.length || w.metaAccountId) return;
+    const preferred = accounts.find((a) => a.isSelected) ?? accounts[0];
+    if (preferred) w.setField('metaAccountId', preferred.id);
+  }, [accounts, w.metaAccountId, w]);
 
   const selectedAccount = accounts?.find((a) => a.id === w.metaAccountId);
 

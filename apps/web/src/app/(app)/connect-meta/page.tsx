@@ -1,21 +1,45 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useAuthStore } from '@/stores/auth-store';
+import { signInWithFacebookPopup, FacebookAuthError } from '@/lib/firebase/facebook-auth';
+import { authenticateWithBackend } from '@/lib/auth/facebook-session';
+import { isFirebaseConfigured } from '@/lib/firebase/config';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { MetaAccountSwitcher } from '@/components/meta/meta-account-switcher';
+import { ManualTokenConnect } from '@/components/meta/manual-token-connect';
+import { FacebookAccountsList } from '@/components/meta/facebook-accounts-list';
+import { MetaAppCredentials } from '@/components/meta/meta-app-credentials';
 
 export default function ConnectMetaPage() {
   const authToken = useAuthStore((s) => s.accessToken);
+  const setAuth = useAuthStore((s) => s.setAuth);
   const qc = useQueryClient();
-  const [accessToken, setAccessToken] = useState('');
-  const [adAccountId, setAdAccountId] = useState('');
-  const [connectError, setConnectError] = useState('');
-  const [connectSuccess, setConnectSuccess] = useState('');
+  const searchParams = useSearchParams();
+  const [message, setMessage] = useState('');
+  const [messageIsError, setMessageIsError] = useState(false);
+  const [isHttpsPage, setIsHttpsPage] = useState(false);
+
+  const showMessage = (msg: string, isError = false) => {
+    setMessage(msg);
+    setMessageIsError(isError);
+  };
+
+  useEffect(() => {
+    setIsHttpsPage(window.location.protocol === 'https:');
+  }, []);
+
+  useEffect(() => {
+    if (searchParams.get('success') === '1') {
+      showMessage('Facebook connected successfully. Your assets have been synced.');
+      qc.invalidateQueries({ queryKey: ['meta-accounts'] });
+      qc.invalidateQueries({ queryKey: ['meta-status'] });
+    }
+  }, [searchParams, qc]);
 
   const { data: status } = useQuery({
     queryKey: ['meta-status'],
@@ -24,195 +48,236 @@ export default function ConnectMetaPage() {
         mockMeta: boolean;
         oauthAvailable: boolean;
         systemTokenMode: boolean;
-        instagram?: { ready: boolean; instagramUserId: string | null };
+        needsReconnect?: boolean;
+        connection?: {
+          facebook?: {
+            name?: string;
+            email?: string;
+            pictureUrl?: string;
+            tokenStatus?: string;
+            needsReconnect?: boolean;
+          };
+          selectedAdAccount?: { accountName?: string; metaAccountId: string };
+        };
       }>('/meta/status', authToken),
-    retry: 2,
-    retryDelay: 1500,
+    enabled: Boolean(authToken),
   });
 
-  const { data: accounts, isError: accountsError, refetch: refetchAccounts } = useQuery({
-    queryKey: ['meta-accounts'],
-    queryFn: () => api.get<{ id: string; accountName: string; metaAccountId: string }[]>('/meta/accounts', authToken),
-    retry: 2,
-    retryDelay: 1500,
-  });
-
-  const connectOAuth = useMutation({
-    mutationFn: async () => {
-      const { url } = await api.get<{ url: string; state: string }>('/meta/connect-url', authToken);
-      window.location.href = url;
-    },
-    onError: (e: Error) => setConnectError(e.message),
-  });
-
-  const connectToken = useMutation({
-    mutationFn: () =>
-      api.post<{ connected: number }>(
-        '/meta/connect-token',
-        {
-          accessToken: accessToken.trim(),
-          ...(adAccountId.trim() ? { adAccountId: adAccountId.trim() } : {}),
-        },
+  const { data: pages = [] } = useQuery({
+    queryKey: ['meta-pages'],
+    queryFn: () =>
+      api.get<Array<{ id: string; pageId: string; name: string | null; isSelected: boolean }>>(
+        '/meta/pages',
         authToken,
       ),
-    onSuccess: (res) => {
-      setConnectError('');
-      setConnectSuccess(`Connected ${res.connected} ad account(s). Sync campaigns below.`);
-      setAccessToken('');
-      qc.invalidateQueries({ queryKey: ['meta-accounts'] });
-    },
-    onError: (e: Error) => {
-      setConnectSuccess('');
-      setConnectError(e.message);
-    },
+    enabled: Boolean(authToken) && !status?.systemTokenMode,
   });
 
-  const syncCampaigns = useMutation({
-    mutationFn: (accountId: string) =>
-      api.post(`/meta/accounts/${accountId}/sync-campaigns`, undefined, authToken),
+  const { data: instagram = [] } = useQuery({
+    queryKey: ['meta-instagram'],
+    queryFn: () =>
+      api.get<
+        Array<{ id: string; instagramId: string; username: string | null; isSelected: boolean }>
+      >('/meta/instagram', authToken),
+    enabled: Boolean(authToken) && !status?.systemTokenMode,
+  });
+
+  const { data: accounts } = useQuery({
+    queryKey: ['meta-accounts'],
+    queryFn: () =>
+      api.get<{ id: string; accountName: string; metaAccountId: string }[]>(
+        '/meta/accounts',
+        authToken,
+      ),
+    enabled: Boolean(authToken),
+  });
+
+  const reconnect = useMutation({
+    mutationFn: async () => {
+      if (window.location.protocol !== 'https:') {
+        throw new FacebookAuthError(
+          'Facebook login requires HTTPS. Open your ngrok URL (https://….ngrok-free.app/connect-meta) or use Connect with access token.',
+        );
+      }
+      if (!isFirebaseConfigured()) {
+        throw new Error('Firebase is not configured');
+      }
+      const fb = await signInWithFacebookPopup();
+      const session = await authenticateWithBackend(fb, authToken);
+      setAuth({
+        accessToken: session.accessToken,
+        refreshToken: session.refreshToken,
+        user: session.user,
+      });
+    },
     onSuccess: () => {
+      setMessage('Facebook reconnected. Assets synced.');
       qc.invalidateQueries({ queryKey: ['meta-accounts'] });
-      setConnectSuccess('Campaigns synced. Use New Upload to select campaign & ad set.');
+      qc.invalidateQueries({ queryKey: ['meta-status'] });
+      qc.invalidateQueries({ queryKey: ['meta-pages'] });
+      qc.invalidateQueries({ queryKey: ['meta-instagram'] });
+      qc.invalidateQueries({ queryKey: ['meta-facebook-accounts'] });
+    },
+    onError: (err) => {
+      const msg =
+        err instanceof FacebookAuthError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : 'Facebook reconnect failed';
+      showMessage(msg, true);
     },
   });
 
-  const syncAdSets = useMutation({
-    mutationFn: async ({ accountId, campaignId }: { accountId: string; campaignId: string }) => {
-      await api.post(`/meta/accounts/${accountId}/sync-ad-sets/${campaignId}`, undefined, authToken);
+  const syncAssets = useMutation({
+    mutationFn: () => api.post('/meta/sync-assets', undefined, authToken),
+    onSuccess: () => {
+      setMessage('Assets refreshed from Meta.');
+      qc.invalidateQueries({ queryKey: ['meta-accounts'] });
+      qc.invalidateQueries({ queryKey: ['meta-pages'] });
+      qc.invalidateQueries({ queryKey: ['meta-instagram'] });
     },
-    onSuccess: () => setConnectSuccess('Ad sets synced for campaign.'),
   });
+
+  const selectPage = useMutation({
+    mutationFn: (pageId: string) => {
+      const selected = accounts?.find((a) => (a as { isSelected?: boolean }).isSelected) ?? accounts?.[0];
+      if (!selected) throw new Error('Select an ad account first');
+      return api.post('/meta/select-account', { metaAccountId: selected.id, pageId }, authToken);
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['meta-pages'] });
+      qc.invalidateQueries({ queryKey: ['meta-instagram'] });
+      setMessage('Page selected for creatives.');
+    },
+  });
+
+  const fb = status?.connection?.facebook;
 
   return (
-    <div className="space-y-6 max-w-2xl">
-      <h1 className="text-3xl font-bold">Connect Meta Account</h1>
+    <div className="space-y-6 max-w-3xl">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="text-3xl font-bold">Meta connection</h1>
+          <p className="text-muted-foreground text-sm mt-1">
+            Use Facebook login or paste an access token to connect other Meta ad accounts.
+          </p>
+        </div>
+        {!status?.systemTokenMode && accounts?.length ? <MetaAccountSwitcher /> : null}
+      </div>
+
+      {message && (
+        <div
+          className={
+            messageIsError
+              ? 'rounded-md border border-red-200 bg-red-50 dark:bg-red-950/30 p-3 text-sm text-red-800 dark:text-red-200'
+              : 'rounded-md border border-green-200 bg-green-50 dark:bg-green-950/30 p-3 text-sm text-green-800 dark:text-green-200'
+          }
+        >
+          {message}
+        </div>
+      )}
+
+      {status?.needsReconnect && (
+        <div className="rounded-md border border-amber-200 bg-amber-50 dark:bg-amber-950/30 p-4 text-sm">
+          <strong>Authorization expired.</strong> Reconnect Facebook to restore access.
+          <Button className="mt-3" size="sm" onClick={() => reconnect.mutate()} disabled={reconnect.isPending}>
+            Reconnect Facebook
+          </Button>
+        </div>
+      )}
 
       {status?.systemTokenMode ? (
-        <div className="rounded-md border border-green-200 bg-green-50 p-4 text-sm text-green-900">
-          <strong>System User token active.</strong> Ad accounts are loaded from Meta for every account this
-          token can access. API calls use{' '}
-          <code className="text-xs">META_SYSTEM_USER_ACCESS_TOKEN</code> from your server{' '}
-          <code className="text-xs">.env</code>.
-          {status.instagram?.ready && (
-            <span className="block mt-1">Instagram ID configured (ID: {status.instagram.instagramUserId}).</span>
-          )}
+        <div className="rounded-md border border-blue-200 bg-blue-50 p-4 text-sm text-blue-900">
+          <strong>System User token active.</strong> API calls use the server token. You can still add your
+          own App ID/Secret and User access token below to sync other accounts.
         </div>
       ) : status?.mockMeta ? (
         <div className="rounded-md border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-          <strong>Demo mode active.</strong> Set <code className="text-xs">MOCK_META=false</code> in{' '}
-          <code className="text-xs">.env</code> and restart the API to use a real Meta account.
+          <strong>Demo mode.</strong> Set MOCK_META=false for real Facebook OAuth.
         </div>
-      ) : (
-        <div className="rounded-md border border-green-200 bg-green-50 p-4 text-sm text-green-900">
-          <strong>Real Meta API enabled.</strong> Connect with your access token, system user token in{' '}
-          <code className="text-xs">.env</code>, or OAuth below.
-        </div>
-      )}
+      ) : null}
 
-      {!status?.systemTokenMode && (
-      <>
+      <MetaAppCredentials authToken={authToken} onMessage={showMessage} />
+
+      <ManualTokenConnect
+        authToken={authToken}
+        onMessage={showMessage}
+        disabled={status?.mockMeta}
+      />
+
+      <FacebookAccountsList authToken={authToken} onMessage={showMessage} />
+
       <Card>
         <CardHeader>
-          <CardTitle>Connect with Access Token (testing)</CardTitle>
+          <CardTitle>Facebook account</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
-          <p className="text-sm text-muted-foreground">
-            Paste a User access token from{' '}
-            <a
-              href="https://developers.facebook.com/tools/explorer/"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-primary underline"
-            >
-              Meta Graph API Explorer
-            </a>
-            . Required permissions: <code className="text-xs">ads_management</code>,{' '}
-            <code className="text-xs">ads_read</code>, <code className="text-xs">business_management</code>.
-          </p>
-          <div>
-            <Label htmlFor="token">Access Token</Label>
-            <Input
-              id="token"
-              type="password"
-              placeholder="EAAxxxx..."
-              value={accessToken}
-              onChange={(e) => setAccessToken(e.target.value)}
-            />
-          </div>
-          <div>
-            <Label htmlFor="act">Ad Account ID (optional)</Label>
-            <Input
-              id="act"
-              placeholder="1234567890"
-              value={adAccountId}
-              onChange={(e) => setAdAccountId(e.target.value)}
-            />
-            <p className="text-xs text-muted-foreground mt-1">
-              Leave empty to import all ad accounts this token can access.
+          {fb ? (
+            <div className="flex items-center gap-4">
+              {fb.pictureUrl && (
+                <img src={fb.pictureUrl} alt="" className="h-12 w-12 rounded-full" />
+              )}
+              <div>
+                <p className="font-medium">{fb.name ?? 'Connected'}</p>
+                {fb.email && <p className="text-sm text-muted-foreground">{fb.email}</p>}
+                <p className="text-xs text-muted-foreground capitalize">
+                  Status: {fb.tokenStatus?.toLowerCase() ?? 'active'}
+                </p>
+              </div>
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              Not connected. Use Continue with Facebook on the login page.
             </p>
-          </div>
-          <Button
-            onClick={() => connectToken.mutate()}
-            disabled={!accessToken.trim() || connectToken.isPending}
-          >
-            {connectToken.isPending ? 'Connecting...' : 'Connect with Token'}
-          </Button>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Connect with Meta (OAuth)</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <p className="text-sm text-muted-foreground">
-            Requires <code className="text-xs">META_APP_ID</code> and{' '}
-            <code className="text-xs">META_APP_SECRET</code> in <code className="text-xs">apps/api/.env</code>.
-            {status && !status.oauthAvailable && (
-              <span className="block mt-1 text-amber-700">OAuth is not configured yet.</span>
+          )}
+          {!isHttpsPage && (
+            <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-md p-2">
+              Facebook login only works on <strong>HTTPS</strong>. Use your ngrok URL, or skip OAuth and use{' '}
+              <strong>Connect with access token</strong> above.
+            </p>
+          )}
+          {isHttpsPage && !process.env.NEXT_PUBLIC_FACEBOOK_LOGIN_CONFIG_ID && (
+            <p className="text-xs text-muted-foreground border rounded-md p-2">
+              If Facebook shows &quot;needs at least one supported permission&quot;, create a{' '}
+              <strong>Facebook Login for Business</strong> configuration in Meta and set{' '}
+              <code className="text-xs">NEXT_PUBLIC_FACEBOOK_LOGIN_CONFIG_ID</code> in .env (see docs/META_SETUP.md).
+            </p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button
+              className="bg-[#1877F2] hover:bg-[#166fe5] text-white"
+              onClick={() => reconnect.mutate()}
+              disabled={reconnect.isPending || !isHttpsPage}
+            >
+              {reconnect.isPending
+                ? 'Connecting…'
+                : fb
+                  ? 'Switch Facebook account'
+                  : 'Connect with Facebook'}
+            </Button>
+            {fb && (
+              <Button variant="outline" onClick={() => syncAssets.mutate()} disabled={syncAssets.isPending}>
+                {syncAssets.isPending ? 'Refreshing…' : 'Refresh assets'}
+              </Button>
             )}
-          </p>
-          <Button
-            onClick={() => connectOAuth.mutate()}
-            disabled={connectOAuth.isPending || !status?.oauthAvailable}
-            variant="outline"
-          >
-            Connect with Meta Login
-          </Button>
+          </div>
         </CardContent>
       </Card>
-      </>
-      )}
-
-      {connectError && <p className="text-sm text-destructive">{connectError}</p>}
-      {accountsError && (
-        <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-          Could not reach the API. If you just saved code, wait for the API to restart in the terminal
-          then <button type="button" className="underline" onClick={() => refetchAccounts()}>retry</button>.
-        </div>
-      )}
-      {connectSuccess && <p className="text-sm text-green-700">{connectSuccess}</p>}
 
       <Card>
         <CardHeader>
-          <CardTitle>Connected Accounts</CardTitle>
+          <CardTitle>Ad accounts</CardTitle>
         </CardHeader>
         <CardContent>
           {!accounts?.length ? (
-            <p className="text-muted-foreground text-sm">No accounts connected yet.</p>
+            <p className="text-sm text-muted-foreground">No ad accounts yet.</p>
           ) : (
-            <ul className="space-y-3">
+            <ul className="space-y-2">
               {accounts.map((a) => (
-                <li key={a.id} className="border rounded-md p-3 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="font-medium">{a.accountName ?? a.metaAccountId}</p>
-                      <p className="text-xs text-muted-foreground">ID: {a.metaAccountId}</p>
-                    </div>
-                    <Button size="sm" variant="outline" onClick={() => syncCampaigns.mutate(a.id)}>
-                      Sync Campaigns
-                    </Button>
-                  </div>
+                <li key={a.id} className="text-sm border rounded-md px-3 py-2">
+                  <span className="font-medium">{a.accountName ?? a.metaAccountId}</span>
+                  <span className="text-muted-foreground ml-2">({a.metaAccountId})</span>
                 </li>
               ))}
             </ul>
@@ -220,9 +285,62 @@ export default function ConnectMetaPage() {
         </CardContent>
       </Card>
 
-      <p className="text-xs text-muted-foreground">
-        Full setup guide: <code>docs/META_SETUP.md</code> in the project repo.
-      </p>
+      {!status?.systemTokenMode && (
+        <>
+          <Card>
+            <CardHeader>
+              <CardTitle>Facebook Pages</CardTitle>
+            </CardHeader>
+            <CardContent>
+              {!pages.length ? (
+                <p className="text-sm text-muted-foreground">No pages found.</p>
+              ) : (
+                <ul className="space-y-2">
+                  {pages.map((p) => (
+                    <li key={p.id} className="flex items-center justify-between border rounded-md px-3 py-2">
+                      <span className="text-sm font-medium">
+                        {p.name ?? p.pageId}
+                        {p.isSelected && (
+                          <span className="ml-2 text-xs text-[#1877F2]">Selected</span>
+                        )}
+                      </span>
+                      {!p.isSelected && (
+                        <Button size="sm" variant="ghost" onClick={() => selectPage.mutate(p.id)}>
+                          Use for ads
+                        </Button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Instagram Business</CardTitle>
+            </CardHeader>
+            <CardContent>
+              {!instagram.length ? (
+                <p className="text-sm text-muted-foreground">
+                  Link Instagram to a Page in Meta Business Settings, then refresh assets.
+                </p>
+              ) : (
+                <ul className="space-y-2">
+                  {instagram.map((ig) => (
+                    <li key={ig.id} className="text-sm border rounded-md px-3 py-2">
+                      @{ig.username ?? ig.instagramId}
+                      {ig.isSelected && (
+                        <span className="ml-2 text-xs text-[#1877F2]">Selected</span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </CardContent>
+          </Card>
+        </>
+      )}
     </div>
   );
 }

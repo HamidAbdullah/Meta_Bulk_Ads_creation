@@ -1,17 +1,22 @@
-import { Body, Controller, Get, Post, Req } from '@nestjs/common';
+import { Body, Controller, Get, Post, Req, Headers } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { Request } from 'express';
 import { AuthService } from './auth.service';
+import { FacebookAuthService } from './facebook-auth.service';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
+import { FacebookAuthDto } from './dto/facebook-auth.dto';
 import { Public } from '../../common/decorators/public.decorator';
 import { CurrentUser, AuthUser } from '../../common/decorators/current-user.decorator';
 
 @ApiTags('Auth')
 @Controller('auth')
 export class AuthController {
-  constructor(private authService: AuthService) {}
+  constructor(
+    private authService: AuthService,
+    private facebookAuthService: FacebookAuthService,
+  ) {}
 
   @Public()
   @Post('register')
@@ -22,7 +27,7 @@ export class AuthController {
 
   @Public()
   @Post('login')
-  @ApiOperation({ summary: 'Login' })
+  @ApiOperation({ summary: 'Login with email and password' })
   login(@Body() dto: LoginDto, @Req() req: Request) {
     return this.authService.login(dto, req.ip, req.headers['user-agent']);
   }
@@ -46,5 +51,25 @@ export class AuthController {
   @ApiOperation({ summary: 'Get current user profile' })
   me(@CurrentUser() user: AuthUser) {
     return this.authService.getProfile(user.id);
+  }
+
+  @Public()
+  @Get('facebook/debug')
+  @ApiOperation({ summary: 'Facebook auth diagnostic (Firebase flow)' })
+  facebookDebug() {
+    return this.facebookAuthService.getDebugInfo();
+  }
+
+  @Public()
+  @Post('facebook')
+  @ApiOperation({
+    summary: 'Authenticate with Facebook access token (from Firebase Facebook Provider)',
+  })
+  async facebookLogin(
+    @Body() dto: FacebookAuthDto,
+    @Headers('authorization') authorization?: string,
+  ) {
+    const linkToUserId = this.facebookAuthService.resolveUserIdFromAuthorization(authorization);
+    return this.facebookAuthService.authenticateWithFacebook(dto, linkToUserId);
   }
 }

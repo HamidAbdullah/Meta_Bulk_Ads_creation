@@ -89,3 +89,17 @@ export const ROLE_PERMISSIONS: Record<string, string[]> = {
   ],
   [ROLES.VIEWER]: [PERMISSIONS.JOBS_READ, PERMISSIONS.METRICS_READ],
 };
+
+/**
+ * Marketing API scopes for future use (server-side or post-login re-auth).
+ * Do NOT pass these to Firebase FacebookAuthProvider.addScope() until Meta App Review approves them.
+ * Firebase login uses default scopes only (see apps/web/src/lib/firebase/facebook-auth.ts).
+ */
+export const META_FACEBOOK_LOGIN_SCOPES = [
+  'public_profile',
+  'ads_management',
+  'ads_read',
+  'business_management',
+  'pages_show_list',
+  'pages_read_engagement',
+] as const;

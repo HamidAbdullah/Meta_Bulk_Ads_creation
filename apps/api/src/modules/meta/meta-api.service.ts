@@ -1,9 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { createHash } from 'crypto';
+import { createHash, createHmac } from 'crypto';
 import { withExponentialRetry, isRateLimitError, isNetworkError } from '../../common/utils/retry.util';
 import { isMockMeta } from '../../config/local.config';
-import { CTA_OPTIONS, formatCtaLabel } from '@bulk-ads/shared';
+import { CTA_OPTIONS, formatCtaLabel, META_FACEBOOK_LOGIN_SCOPES } from '@bulk-ads/shared';
 import {
   buildPlacementCreativePayload,
   validatePlacementCreativePayload,
@@ -43,6 +43,11 @@ export interface MetaAdResult {
   id: string;
 }
 
+export interface MetaAppCredentials {
+  appId: string;
+  appSecret: string;
+}
+
 @Injectable()
 export class MetaApiService {
   private readonly logger = new Logger(MetaApiService.name);
@@ -57,41 +62,163 @@ export class MetaApiService {
     this.minRequestIntervalMs = parseInt(config.get('META_RATE_LIMIT_MS', '100'), 10);
   }
 
-  async validateAccessToken(accessToken: string): Promise<{ id: string; name?: string }> {
+  async validateAccessToken(
+    accessToken: string,
+    credentials?: MetaAppCredentials,
+  ): Promise<{ id: string; name?: string }> {
     if (isMockMeta()) {
       return { id: 'mock-user', name: 'Mock User' };
     }
-    const data = await this.graphGet<{ id: string; name?: string }>(accessToken, 'me', {
-      fields: 'id,name',
-    });
+    const data = await this.graphGet<{ id: string; name?: string }>(
+      accessToken,
+      'me',
+      { fields: 'id,name' },
+      credentials,
+    );
     return data;
   }
 
-  getOAuthUrl(state: string): string {
-    const appId = this.config.getOrThrow('META_APP_ID');
-    const redirectUri = encodeURIComponent(this.config.getOrThrow('META_REDIRECT_URI'));
-    const scopes = encodeURIComponent('ads_management,ads_read,business_management');
-    return `https://www.facebook.com/${this.apiVersion}/dialog/oauth?client_id=${appId}&redirect_uri=${redirectUri}&state=${state}&scope=${scopes}`;
+  getOAuthScopes(): string[] {
+    return [...META_FACEBOOK_LOGIN_SCOPES];
   }
 
-  async exchangeCodeForToken(code: string): Promise<{ accessToken: string; expiresIn?: number }> {
+  /** @deprecated Server OAuth removed — use Firebase Auth + POST /auth/facebook */
+  getOAuthUrl(state: string, redirectUri?: string): string {
+    const appId = this.config.getOrThrow('META_APP_ID');
+    const uri = encodeURIComponent(redirectUri ?? this.config.get('META_CALLBACK_URL', ''));
+    const scopes = encodeURIComponent(this.getOAuthScopes().join(','));
+    return `https://www.facebook.com/${this.apiVersion}/dialog/oauth?client_id=${appId}&redirect_uri=${uri}&state=${state}&scope=${scopes}&response_type=code`;
+  }
+
+  /**
+   * Validate a user access token via Graph debug_token (uses app_id|app_secret, not appsecret_proof).
+   */
+  async inspectAccessToken(
+    userAccessToken: string,
+    credentials?: MetaAppCredentials,
+  ): Promise<{
+    isValid: boolean;
+    userId?: string;
+    appId?: string;
+    expiresAt?: number;
+    scopes?: string[];
+  }> {
+    if (isMockMeta()) {
+      return { isValid: true, userId: 'mock-fb-user', appId: 'mock-app' };
+    }
+
+    const { appId, appSecret } = this.resolveAppCredentials(credentials);
+    const params = new URLSearchParams({
+      input_token: userAccessToken,
+      access_token: `${appId}|${appSecret}`,
+    });
+    const url = `${this.baseUrl}/debug_token?${params}`;
+    const data = await this.request<{
+      data?: {
+        is_valid?: boolean;
+        user_id?: string;
+        app_id?: string;
+        expires_at?: number;
+        scopes?: string[];
+      };
+    }>(url);
+
+    const payload = data.data;
+    return {
+      isValid: Boolean(payload?.is_valid),
+      userId: payload?.user_id,
+      appId: payload?.app_id,
+      expiresAt: payload?.expires_at,
+      scopes: payload?.scopes,
+    };
+  }
+
+  async getUserProfile(
+    accessToken: string,
+    credentials?: MetaAppCredentials,
+  ): Promise<{
+    id: string;
+    name?: string;
+    email?: string;
+    picture?: { data?: { url?: string } };
+  }> {
+    if (isMockMeta()) {
+      return {
+        id: 'mock-fb-user',
+        name: 'Mock Facebook User',
+        email: 'mock@facebook.local',
+        picture: { data: { url: undefined } },
+      };
+    }
+    return this.graphGet(
+      accessToken,
+      'me',
+      { fields: 'id,name,email,picture.type(large)' },
+      credentials,
+    );
+  }
+
+  async getFacebookPages(
+    accessToken: string,
+    credentials?: MetaAppCredentials,
+  ): Promise<Array<{ id: string; name: string; category?: string; access_token?: string }>> {
+    if (isMockMeta()) {
+      return [{ id: 'mock-page-id', name: 'Demo Page', category: 'Business' }];
+    }
+    const data = await this.graphGet<{
+      data: Array<{ id: string; name: string; category?: string; access_token?: string }>;
+    }>(
+      accessToken,
+      'me/accounts',
+      { fields: 'id,name,category,access_token', limit: '500' },
+      credentials,
+    );
+    return data.data ?? [];
+  }
+
+  async refreshLongLivedToken(
+    currentToken: string,
+  ): Promise<{ accessToken: string; expiresIn?: number }> {
+    if (isMockMeta()) {
+      return { accessToken: currentToken, expiresIn: 60 * 24 * 60 * 60 };
+    }
     const appId = this.config.getOrThrow('META_APP_ID');
     const appSecret = this.config.getOrThrow('META_APP_SECRET');
-    const redirectUri = this.config.getOrThrow('META_REDIRECT_URI');
-    const url = `${this.baseUrl}/oauth/access_token?client_id=${appId}&redirect_uri=${encodeURIComponent(redirectUri)}&client_secret=${appSecret}&code=${code}`;
+    const url = `${this.baseUrl}/oauth/access_token?grant_type=fb_exchange_token&client_id=${appId}&client_secret=${appSecret}&fb_exchange_token=${currentToken}`;
     const data = await this.request<{ access_token: string; expires_in?: number }>(url);
     return { accessToken: data.access_token, expiresIn: data.expires_in };
   }
 
-  async getLongLivedToken(shortToken: string): Promise<{ accessToken: string; expiresIn?: number }> {
-    const appId = this.config.getOrThrow('META_APP_ID');
-    const appSecret = this.config.getOrThrow('META_APP_SECRET');
+  async exchangeCodeForToken(
+    code: string,
+    redirectUri?: string,
+    credentials?: MetaAppCredentials,
+  ): Promise<{ accessToken: string; expiresIn?: number }> {
+    const { appId, appSecret } = this.resolveAppCredentials(credentials);
+    const redirect =
+      redirectUri ??
+      this.config.get('META_CALLBACK_URL') ??
+      this.config.get('META_REDIRECT_URI') ??
+      '';
+    const url = `${this.baseUrl}/oauth/access_token?client_id=${appId}&redirect_uri=${encodeURIComponent(redirect)}&client_secret=${appSecret}&code=${code}`;
+    const data = await this.request<{ access_token: string; expires_in?: number }>(url);
+    return { accessToken: data.access_token, expiresIn: data.expires_in };
+  }
+
+  async getLongLivedToken(
+    shortToken: string,
+    credentials?: MetaAppCredentials,
+  ): Promise<{ accessToken: string; expiresIn?: number }> {
+    const { appId, appSecret } = this.resolveAppCredentials(credentials);
     const url = `${this.baseUrl}/oauth/access_token?grant_type=fb_exchange_token&client_id=${appId}&client_secret=${appSecret}&fb_exchange_token=${shortToken}`;
     const data = await this.request<{ access_token: string; expires_in?: number }>(url);
     return { accessToken: data.access_token, expiresIn: data.expires_in };
   }
 
-  async getAdAccounts(accessToken: string): Promise<MetaAdAccount[]> {
+  async getAdAccounts(
+    accessToken: string,
+    credentials?: MetaAppCredentials,
+  ): Promise<MetaAdAccount[]> {
     if (isMockMeta()) {
       return [{ id: 'act_demo-account', name: 'Demo Ad Account (Local)', account_status: 1 }];
     }
@@ -99,6 +226,7 @@ export class MetaApiService {
       accessToken,
       'me/adaccounts',
       { fields: 'id,name,account_status', limit: '500' },
+      credentials,
     );
     return data.data ?? [];
   }
@@ -163,6 +291,7 @@ export class MetaApiService {
   async getInstagramBusinessAccount(
     accessToken: string,
     pageId: string,
+    credentials?: MetaAppCredentials,
   ): Promise<{ id: string; username?: string } | null> {
     if (isMockMeta()) {
       return { id: 'mock-instagram-user-id', username: 'mock_ig' };
@@ -170,7 +299,12 @@ export class MetaApiService {
     try {
       const data = await this.graphGet<{
         instagram_business_account?: { id: string; username?: string };
-      }>(accessToken, pageId, { fields: 'instagram_business_account{id,username}' });
+      }>(
+        accessToken,
+        pageId,
+        { fields: 'instagram_business_account{id,username}' },
+        credentials,
+      );
       return data.instagram_business_account ?? null;
     } catch (err) {
       this.logger.warn(
@@ -445,8 +579,50 @@ export class MetaApiService {
     return { id: data.id };
   }
 
-  private async graphGet<T>(accessToken: string, path: string, query: Record<string, string> = {}): Promise<T> {
-    const params = new URLSearchParams({ access_token: accessToken, ...query });
+  private resolveAppCredentials(credentials?: MetaAppCredentials): MetaAppCredentials {
+    if (credentials?.appId && credentials?.appSecret) {
+      return credentials;
+    }
+    const appId = this.config.get<string>('META_APP_ID')?.trim();
+    const appSecret = this.config.get<string>('META_APP_SECRET')?.trim();
+    if (!appId || !appSecret) {
+      throw new Error('META_APP_ID and META_APP_SECRET are not configured');
+    }
+    return { appId, appSecret };
+  }
+
+  private resolveAppSecretForProof(credentials?: MetaAppCredentials): string | undefined {
+    return (
+      credentials?.appSecret?.trim() ||
+      this.config.get<string>('META_APP_SECRET')?.trim() ||
+      undefined
+    );
+  }
+
+  private appSecretProof(accessToken: string, appSecret: string): string {
+    return createHmac('sha256', appSecret).update(accessToken).digest('hex');
+  }
+
+  private appendGraphAuthParams(
+    params: URLSearchParams,
+    accessToken: string,
+    credentials?: MetaAppCredentials,
+  ): void {
+    params.set('access_token', accessToken);
+    const appSecret = this.resolveAppSecretForProof(credentials);
+    if (appSecret) {
+      params.set('appsecret_proof', this.appSecretProof(accessToken, appSecret));
+    }
+  }
+
+  private async graphGet<T>(
+    accessToken: string,
+    path: string,
+    query: Record<string, string> = {},
+    credentials?: MetaAppCredentials,
+  ): Promise<T> {
+    const params = new URLSearchParams(query);
+    this.appendGraphAuthParams(params, accessToken, credentials);
     const url = `${this.baseUrl}/${path}?${params}`;
     return this.request<T>(url);
   }
@@ -455,9 +631,11 @@ export class MetaApiService {
     accessToken: string,
     path: string,
     body: Record<string, string>,
+    credentials?: MetaAppCredentials,
   ): Promise<T> {
     await this.rateLimit();
-    const params = new URLSearchParams({ access_token: accessToken, ...body });
+    const params = new URLSearchParams(body);
+    this.appendGraphAuthParams(params, accessToken, credentials);
     const url = `${this.baseUrl}/${path}`;
     return withExponentialRetry(
       async () => {

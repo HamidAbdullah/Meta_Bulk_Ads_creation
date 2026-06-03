@@ -5,8 +5,10 @@ import { MetaObjectiveService } from './meta-objective.service';
 import { CurrentUser, AuthUser } from '../../common/decorators/current-user.decorator';
 import { RequirePermissions } from '../../common/decorators/permissions.decorator';
 import { PERMISSIONS } from '@bulk-ads/shared';
-import { Public } from '../../common/decorators/public.decorator';
 import { ConnectTokenDto } from './dto/connect-token.dto';
+import { UpsertMetaAppSettingsDto } from './dto/meta-app-settings.dto';
+import { MetaAppCredentialsService } from './meta-app-credentials.service';
+import { SelectAccountDto } from './dto/select-account.dto';
 import { ObjectiveCompatibilityQueryDto } from './dto/objective-compatibility-query.dto';
 
 @ApiTags('Meta')
@@ -16,7 +18,22 @@ export class MetaController {
   constructor(
     private metaService: MetaService,
     private metaObjectiveService: MetaObjectiveService,
+    private metaAppCredentials: MetaAppCredentialsService,
   ) {}
+
+  @Get('app-settings')
+  @RequirePermissions(PERMISSIONS.META_CONNECT)
+  @ApiOperation({ summary: 'Meta App ID / secret configuration for this user' })
+  getAppSettings(@CurrentUser() user: AuthUser) {
+    return this.metaAppCredentials.getSettings(user.id);
+  }
+
+  @Post('app-settings')
+  @RequirePermissions(PERMISSIONS.META_CONNECT)
+  @ApiOperation({ summary: 'Save Meta App ID and App Secret (encrypted) for this user' })
+  saveAppSettings(@CurrentUser() user: AuthUser, @Body() dto: UpsertMetaAppSettingsDto) {
+    return this.metaAppCredentials.upsert(user.id, dto);
+  }
 
   @Get('status')
   @RequirePermissions(PERMISSIONS.META_CONNECT)
@@ -24,18 +41,37 @@ export class MetaController {
   async status(@CurrentUser() user: AuthUser) {
     const mode = this.metaService.getConnectionMode();
     const accounts = await this.metaService.listAccounts(user.id);
+    const connection = await this.metaService.getConnectionOverview(user.id);
+    const selected = accounts.find((a) => a.isSelected) ?? accounts[0];
     let accessToken: string | undefined;
     if (mode.systemTokenMode) {
       accessToken = this.metaService.getSystemAccessToken();
-    } else if (accounts[0]) {
+    } else if (selected) {
       try {
-        accessToken = await this.metaService.getAccessToken(accounts[0].id);
+        accessToken = await this.metaService.getAccessToken(selected.id);
       } catch {
         accessToken = undefined;
       }
     }
-    const instagram = await this.metaService.getInstagramStatus(accessToken);
-    return { ...mode, instagram, accountsConnected: accounts.length };
+    let instagram: Awaited<ReturnType<MetaService['getInstagramStatus']>>;
+    try {
+      instagram = await this.metaService.getInstagramStatus(accessToken, user.id);
+    } catch (err) {
+      instagram = {
+        pageId: null,
+        instagramUserId: null,
+        source: 'page' as const,
+        ready: false,
+        message: (err as Error).message,
+      };
+    }
+    return {
+      ...mode,
+      instagram,
+      accountsConnected: accounts.length,
+      connection,
+      needsReconnect: connection.facebook?.needsReconnect ?? false,
+    };
   }
 
   @Get('objective-compatibility')
@@ -53,26 +89,58 @@ export class MetaController {
 
   @Post('connect-token')
   @RequirePermissions(PERMISSIONS.META_CONNECT)
-  @ApiOperation({ summary: 'Connect Meta using a User access token (testing)' })
+  @ApiOperation({ summary: 'Connect Meta using a manual User access token' })
   connectToken(@CurrentUser() user: AuthUser, @Body() dto: ConnectTokenDto) {
     return this.metaService.connectWithAccessToken(user.id, dto);
   }
 
-  @Get('connect-url')
+  @Get('facebook-accounts')
   @RequirePermissions(PERMISSIONS.META_CONNECT)
-  @ApiOperation({ summary: 'Get Meta OAuth connect URL' })
-  getConnectUrl(@CurrentUser() user: AuthUser) {
-    return this.metaService.getConnectUrl(user.id);
+  @ApiOperation({ summary: 'All Facebook/Meta token connections for this user' })
+  listFacebookAccounts(@CurrentUser() user: AuthUser) {
+    return this.metaService.listFacebookAccounts(user.id);
   }
 
-  @Public()
-  @Get('callback')
-  @ApiOperation({ summary: 'Meta OAuth callback' })
-  async callback(@Query('code') code: string, @Query('state') state: string) {
-    const { userId } = await this.metaService.resolveOAuthState(state);
-    const accounts = await this.metaService.handleOAuthCallback(code, state, userId);
-    const webUrl = process.env.WEB_URL ?? 'http://localhost:3000';
-    return { redirect: `${webUrl}/connect-meta?success=1&accounts=${accounts.length}` };
+  @Post('facebook-accounts/:id/activate')
+  @RequirePermissions(PERMISSIONS.META_CONNECT)
+  @ApiOperation({ summary: 'Switch active Facebook connection (ad accounts / pages use this token)' })
+  activateFacebookAccount(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.metaService.activateFacebookAccount(user.id, id);
+  }
+
+  @Get('connection')
+  @RequirePermissions(PERMISSIONS.META_CONNECT)
+  @ApiOperation({ summary: 'Facebook connection overview' })
+  connection(@CurrentUser() user: AuthUser) {
+    return this.metaService.getConnectionOverview(user.id);
+  }
+
+  @Get('pages')
+  @RequirePermissions(PERMISSIONS.META_CONNECT)
+  @ApiOperation({ summary: 'Connected Facebook Pages' })
+  pages(@CurrentUser() user: AuthUser) {
+    return this.metaService.listPages(user.id);
+  }
+
+  @Get('instagram')
+  @RequirePermissions(PERMISSIONS.META_CONNECT)
+  @ApiOperation({ summary: 'Connected Instagram Business accounts' })
+  instagram(@CurrentUser() user: AuthUser) {
+    return this.metaService.listInstagram(user.id);
+  }
+
+  @Post('select-account')
+  @RequirePermissions(PERMISSIONS.META_CONNECT)
+  @ApiOperation({ summary: 'Select active Meta ad account (and optional Page)' })
+  selectAccount(@CurrentUser() user: AuthUser, @Body() dto: SelectAccountDto) {
+    return this.metaService.selectAccount(user.id, dto.metaAccountId, dto.pageId);
+  }
+
+  @Post('sync-assets')
+  @RequirePermissions(PERMISSIONS.META_CONNECT)
+  @ApiOperation({ summary: 'Refresh ad accounts, pages, and Instagram from Meta' })
+  syncAssets(@CurrentUser() user: AuthUser) {
+    return this.metaService.resyncAssets(user.id);
   }
 
   @Get('accounts')

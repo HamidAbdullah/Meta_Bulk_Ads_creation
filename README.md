@@ -4,7 +4,7 @@ Production-ready platform for bulk-creating Meta ads from structured creative fo
 
 ## Features
 
-- Meta OAuth + Marketing API integration
+- Firebase Auth (Facebook) + Meta Marketing API integration
 - 7-step upload wizard with validation report
 - BullMQ pipeline: assets → creatives → ads → publish
 - Real-time WebSocket job progress
@@ -68,6 +68,7 @@ MainFolder/
 
 ## Documentation
 
+- [Meta / Firebase setup](docs/META_SETUP.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [API Reference](docs/API.md)
 - [Deployment](docs/DEPLOYMENT.md)
@@ -79,7 +80,7 @@ MainFolder/
 |-------|-------|
 | Frontend | Next.js 15, TypeScript, Tailwind, shadcn-style UI, React Query, Zustand, RHF, Zod |
 | Backend | NestJS, Prisma, PostgreSQL, Redis, BullMQ |
-| Auth | JWT + Refresh tokens, RBAC |
+| Auth | Firebase (Facebook Provider) + JWT + Refresh tokens, RBAC |
 | Deploy | Docker, Docker Compose, Kubernetes |
 
 ## License

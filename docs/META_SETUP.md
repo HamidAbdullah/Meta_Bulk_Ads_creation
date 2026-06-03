@@ -1,96 +1,168 @@
-# Connect Real Meta Account (Testing)
+# Connect Real Meta Account
 
-Meta does **not** use a single "API key". You need either:
-
-1. **Access Token** (fastest for testing) — paste a User token from Graph API Explorer  
-2. **OAuth App** — App ID + App Secret + login flow (production-style)
+Authentication uses **Firebase Auth** with the **Facebook** provider. The app receives a Facebook access token, verifies it with the Meta Graph API, and stores it for Marketing API calls.
 
 ---
 
-## Option A: Access Token (recommended for testing)
+## 1. Firebase setup
 
-### 1. Get a token from Meta
-
-1. Open [Meta Graph API Explorer](https://developers.facebook.com/tools/explorer/)
-2. Select your **Meta App** (or create one at [developers.facebook.com](https://developers.facebook.com/))
-3. Click **Generate Access Token**
-4. Grant permissions:
-   - `ads_management`
-   - `ads_read`
-   - `business_management`
-5. Copy the token (starts with `EAA...`)
-6. Optional: click **i** next to the token → **Open in Access Token Tool** → extend to **long-lived** (60 days)
-
-### 2. Configure API `.env`
-
-Edit `apps/api/.env`:
+1. [Firebase Console](https://console.firebase.google.com/) → project **meta-bulkads**
+2. **Authentication** → Sign-in method → Enable **Facebook** (App ID + Secret from Meta)
+3. Copy web config into root `.env` and `apps/web/.env.local` (`NEXT_PUBLIC_FIREBASE_*`)
+4. **Authentication** → **Settings** → **Authorized domains** — must include:
+   - `localhost`
+   - `127.0.0.1`
+   - Your production domain (e.g. `app.yourdomain.com`)
 
 ```env
-LOCAL_DEV=true
-MOCK_META=false          # ← use real Meta API
-
-META_PAGE_ID=YOUR_PAGE_ID   # Facebook Page ID used for ad creatives
-# META_APP_ID not required for token-only connect
+FIREBASE_PROJECT_ID=meta-bulkads
+NEXT_PUBLIC_FIREBASE_PROJECT_ID=meta-bulkads
+NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=meta-bulkads.firebaseapp.com
 ```
-
-Find **Page ID**: Meta Business Suite → Settings → Your Page, or Graph API: `me/accounts`
-
-### 3. Connect in the app
-
-1. Restart API: from project root `pnpm dev`
-2. Go to **Meta** → **Connect with Access Token**
-3. Paste token → **Connect**
-4. Click **Sync Campaigns** on your ad account
-5. In **New Upload**, pick account → campaign → ad set (sync ad sets from API or use sync endpoint)
 
 ---
 
-## Option B: OAuth (App ID + Secret)
+## 2. Meta app (Facebook Login + Marketing API)
 
-### 1. Create Meta App
+Use the **same** App ID/secret in Firebase, `.env` (`META_APP_ID` / `META_APP_SECRET`), and Firebase Facebook provider.
 
-1. [developers.facebook.com](https://developers.facebook.com/) → Create App → type **Business**
-2. Add product **Marketing API**
-3. Note **App ID** and **App Secret** (Settings → Basic)
+### Facebook Login → Settings (required)
 
-### 2. OAuth redirect URL
+| Setting | Value |
+|--------|--------|
+| Client OAuth login | **Yes** |
+| Web OAuth login | **Yes** |
+| Login with JavaScript SDK | **Yes** |
+| Valid OAuth Redirect URIs | `https://meta-bulkads.firebaseapp.com/__/auth/handler` |
+| Allowed Domains for JS SDK | `meta-bulkads.firebaseapp.com`, `localhost` |
 
-Facebook Login → Settings → Valid OAuth Redirect URIs:
+### Settings → Basic
 
-```
-http://localhost:4000/api/v1/meta/callback
-```
+| Field | Local dev | Production |
+|-------|-----------|------------|
+| App domains | `localhost`, `meta-bulkads.firebaseapp.com` | `yourdomain.com`, `app.yourdomain.com`, `api.yourdomain.com` |
+| Site URL | `http://localhost:3000` | `https://app.yourdomain.com` |
 
-### 3. `.env`
+Save and wait 1–2 minutes after changes.
+
+### Fix: “This app isn’t available / needs at least one supported permission”
+
+Your Meta app uses **Facebook Login for Business**. `public_profile` alone is not enough.
+
+**Option A — Configuration ID (recommended)**
+
+1. Meta Developer Console → **Facebook Login for Business** → **Configurations**
+2. **Add configuration** → include permissions: `pages_show_list`, `ads_read`, `business_management` (and `email` in the config UI if offered)
+3. Copy **Configuration ID** → add to `.env` and `apps/web/.env.local`:
 
 ```env
-MOCK_META=false
-META_APP_ID=your_app_id
-META_APP_SECRET=your_app_secret
-META_REDIRECT_URI=http://localhost:4000/api/v1/meta/callback
-META_PAGE_ID=your_facebook_page_id
+NEXT_PUBLIC_FACEBOOK_LOGIN_CONFIG_ID=your_config_id_here
 ```
 
-### 4. Connect
+4. Restart `pnpm dev` and try Facebook login again on **HTTPS** (ngrok).
 
-**Meta** → **Connect with Meta (OAuth)** → approve permissions in Facebook.
+**Option B — Scopes in code (default if no config_id)**
+
+The app requests: `pages_show_list`, `business_management`, `ads_read` (no `email` in OAuth string).
+
+**Option C — Skip Facebook popup**
+
+Meta connection → **Save App ID/Secret** → **Connect with access token** (Graph API Explorer).
+
+### Fix: “Invalid Scopes: email”
+
+Do not add `email` to OAuth `scope` — use Facebook Login for Business **Configuration** if you need email.
+
+- Do **not** add `email`, `instagram_basic`, or Marketing scopes to Firebase popup until App Review approves them.
+- Restart `pnpm dev` after code/env changes.
+- Browser console: `[Facebook Auth] Effective OAuth scopes: ['public_profile']`
+
+### Marketing scopes (later)
+
+After basic login works, request `META_FACEBOOK_LOGIN_SCOPES` from shared constants via a separate re-auth flow (App Review required).
+
+---
+
+## 3. OAuth diagnostics
+
+**API:** `GET http://localhost:4000/api/v1/auth/facebook/debug`
+
+Returns `firebaseConfigured`, `callbackUrl`, `requestedScopes`, `authorizedDomains`, `oauthReady`, `issues`, etc.
+
+**Browser:** open `/login` in development — console logs server debug + preflight before Facebook popup.
+
+---
+
+## 4. Sign in flow
+
+1. `http://localhost:3000/login` → **Continue with Facebook**
+2. Approve permissions (public profile)
+3. Frontend → `POST /api/v1/auth/facebook` with access token
+4. Redirect to **Dashboard**
+
+---
+
+## 5. Manual access token (other Meta accounts)
+
+On **Meta connection** in the app:
+
+1. [Graph API Explorer](https://developers.facebook.com/tools/explorer/) → your app → **Get User Access Token**
+2. Permissions: `ads_read` or `ads_management`, `pages_show_list`
+3. Paste token → **Connect token**
+4. Optional **Ad account ID** to import one account only
+
+Multiple tokens can be stored; use **Use this connection** to switch between Facebook users.
+
+API: `POST /api/v1/meta/connect-token` · `GET /api/v1/meta/facebook-accounts`
 
 ---
 
 ## Troubleshooting
 
+### Facebook login with ngrok (recommended for local HTTPS)
+
+See **[docs/NGROK_FACEBOOK_LOGIN.md](./NGROK_FACEBOOK_LOGIN.md)** — you must open **`https://….ngrok-free.app/login`**, not `http://localhost:3000`.
+
+### “Snapcart isn’t using a secure connection”
+
+This message is from **your Meta app’s display name** (e.g. app still named “Snapcart”), not from Bulk Ads code. Adding `META_APP_ID` to `.env` is not enough unless **Firebase** and **Meta** both use that same app.
+
+**Checklist:**
+
+1. **Same App ID everywhere**
+   - `.env` → `META_APP_ID=1474511987202085` (your new app)
+   - [Firebase Console](https://console.firebase.google.com/) → Authentication → Facebook → **same** App ID + App Secret
+   - If Firebase still has an old app ID, Facebook login will fail or show the wrong app name.
+
+2. **Rename the Meta app (optional)**  
+   Meta → Settings → Basic → **Display name** → e.g. “Bulk Ads” (saves only; does not change App ID).
+
+3. **HTTPS / Enforce HTTPS (most common fix for “secure connection”)**
+   - Meta → **Facebook Login** → **Settings**
+   - Set **Enforce HTTPS** to **No** while developing on `http://localhost:3000`
+   - Keep redirect URI as **HTTPS**: `https://meta-bulkads.firebaseapp.com/__/auth/handler`
+   - Settings → Basic → **Site URL**: `http://localhost:3000` (OK in **Development** mode)
+
+4. **App Domains** (Settings → Basic): `localhost`, `meta-bulkads.firebaseapp.com`
+
+5. **Restart** `pnpm dev` after changing `.env` or Firebase.
+
+6. Run diagnostics: `GET http://localhost:4000/api/v1/auth/facebook/debug` and read `warnings`.
+
+**Production:** Site URL and app must use **HTTPS** (`https://app.yourdomain.com`). Enforce HTTPS should be **Yes**.
+
 | Issue | Fix |
 |-------|-----|
-| Still using demo account | Set `MOCK_META=false`, restart API |
-| No ad accounts | Token needs `ads_management`; user must have access to ad account |
-| Creative creation fails | Set correct `META_PAGE_ID` |
-| Token expired | Generate new token or use long-lived token |
-| OAuth redirect error | Redirect URI must match exactly in Meta app settings |
+| **Secure connection / Snapcart** | § above — Firebase App ID = `.env`, Enforce HTTPS **No** for local HTTP |
+| **Invalid Scopes: email** | Console shows `public_profile` only; hard refresh |
+| **Can't load URL / domain** | App Domains + redirect URI (§2) |
+| **Popup blocked** | Allow popups for localhost |
+| Firebase not configured | `apps/web/.env.local` + restart dev |
 
 ---
 
 ## Security
 
-- Never commit tokens or `META_APP_SECRET` to git  
-- Use `.env` only (already in `.gitignore`)  
-- Rotate tokens if exposed  
+- Never commit secrets
+- Facebook tokens encrypted at rest
+- API uses JWT after Graph token verification

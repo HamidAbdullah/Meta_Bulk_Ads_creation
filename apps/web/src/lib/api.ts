@@ -1,6 +1,15 @@
 import { useAuthStore } from '@/stores/auth-store';
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api/v1';
+/** Use same-origin proxy on HTTPS (ngrok) to avoid mixed-content blocking. */
+function resolveApiBaseUrl(): string {
+  const configured = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api/v1';
+  if (typeof window === 'undefined') return configured;
+  const { protocol, hostname } = window.location;
+  if (protocol === 'https:' && hostname !== 'localhost' && hostname !== '127.0.0.1') {
+    return '/api/v1';
+  }
+  return configured;
+}
 
 export class ApiError extends Error {
   constructor(
@@ -24,7 +33,7 @@ async function refreshAccessToken(): Promise<string | null> {
     }
 
     try {
-      const res = await fetch(`${API_URL}/auth/refresh`, {
+      const res = await fetch(`${resolveApiBaseUrl()}/auth/refresh`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ refreshToken }),
@@ -67,7 +76,7 @@ async function request<T>(
   }
   if (token) headers['Authorization'] = `Bearer ${token}`;
 
-  const res = await fetch(`${API_URL}${path}`, { ...options, headers, credentials: 'include' });
+  const res = await fetch(`${resolveApiBaseUrl()}${path}`, { ...options, headers, credentials: 'include' });
 
   if (res.status === 401 && !retried && !path.startsWith('/auth/')) {
     const newToken = await refreshAccessToken();
@@ -75,13 +84,22 @@ async function request<T>(
   }
 
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ message: res.statusText }));
+    const err = (await res.json().catch(() => ({}))) as {
+      message?: string | string[];
+      error?: string;
+      development?: { hint?: string };
+    };
     const raw = err.message;
-    const message = Array.isArray(raw)
+    let message = Array.isArray(raw)
       ? raw.join('. ')
       : typeof raw === 'string'
         ? raw
-        : res.statusText || 'Request failed';
+        : typeof err.error === 'string' && err.error !== 'FACEBOOK_AUTH_FAILED'
+          ? err.error
+          : res.statusText || 'Request failed';
+    if (process.env.NODE_ENV === 'development' && err.development?.hint) {
+      message = `${message} ${err.development.hint}`;
+    }
     throw new ApiError(res.status, message);
   }
   if (res.status === 204) return undefined as T;

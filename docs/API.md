@@ -32,14 +32,50 @@ Swagger UI: `http://localhost:4000/api/docs`
 ### GET /auth/me
 Requires `Authorization: Bearer <token>`
 
+### POST /auth/facebook
+Public. Verifies Facebook access token (from Firebase Facebook Provider popup) via Meta Graph API, creates/updates user, stores encrypted token, returns app JWT.
+
+```json
+{
+  "accessToken": "EAAG...",
+  "facebookUserId": "123456789",
+  "name": "Jane Doe",
+  "email": "jane@example.com",
+  "pictureUrl": "https://..."
+}
+```
+
+Optional `Authorization: Bearer <app-jwt>` to link/reconnect Facebook to an existing logged-in user.
+
+**Response:** `{ accessToken, refreshToken, user, connected, facebook }`
+
+### GET /auth/facebook/debug
+OAuth diagnostics for Firebase + Meta Facebook Login.
+
+**Response (example):**
+```json
+{
+  "firebaseConfigured": true,
+  "facebookProviderEnabled": true,
+  "facebookAppIdPresent": true,
+  "facebookAppId": "2066738130906082",
+  "firebaseProjectId": "meta-bulkads",
+  "callbackUrl": "https://meta-bulkads.firebaseapp.com/__/auth/handler",
+  "requestedScopes": ["public_profile"],
+  "futureMarketingScopes": ["public_profile", "ads_management", "..."],
+  "authorizedDomains": ["localhost", "127.0.0.1", "meta-bulkads.firebaseapp.com"],
+  "oauthReady": true,
+  "issues": []
+}
+```
+
 ---
 
 ## Meta Integration
 
 | Method | Endpoint | Permission | Description |
 |--------|----------|------------|-------------|
-| GET | /meta/connect-url | meta:connect | OAuth URL |
-| GET | /meta/callback | Public | OAuth callback |
+| GET | /meta/status | meta:connect | Connection status |
 | GET | /meta/accounts | meta:connect | List connected accounts |
 | POST | /meta/accounts/:id/sync-campaigns | meta:connect | Sync campaigns |
 

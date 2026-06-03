@@ -85,8 +85,11 @@ export class JobPipelineService {
     }
 
     const accessToken = await this.metaService.getAccessToken(uploadJob.metaAccountId);
-    const pageId = this.metaService.getPageId();
-    const instagramUserId = await this.metaService.resolveInstagramUserId(accessToken);
+    const pageId = await this.metaService.getPageId(uploadJob.userId);
+    const instagramUserId = await this.metaService.resolveInstagramUserId(
+      accessToken,
+      uploadJob.userId,
+    );
 
     const result = await this.metaApi.createAdCreative(accessToken, uploadJob.metaAccount.metaAccountId, {
       name: `${uploadJob.name} - Creative ${group.index}`,

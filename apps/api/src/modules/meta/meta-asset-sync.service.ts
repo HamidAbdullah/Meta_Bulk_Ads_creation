@@ -1,0 +1,276 @@
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { FacebookTokenStatus } from '@prisma/client';
+import { PrismaService } from '../../prisma/prisma.service';
+import { MetaApiService } from './meta-api.service';
+import { MetaAppCredentialsService } from './meta-app-credentials.service';
+import { TokenEncryptionService } from '../../common/services/token-encryption.service';
+
+@Injectable()
+export class MetaAssetSyncService implements OnModuleInit {
+  private readonly logger = new Logger(MetaAssetSyncService.name);
+  private refreshTimer?: NodeJS.Timeout;
+
+  constructor(
+    private prisma: PrismaService,
+    private metaApi: MetaApiService,
+    private encryption: TokenEncryptionService,
+    private metaAppCredentials: MetaAppCredentialsService,
+  ) {}
+
+  onModuleInit() {
+    this.refreshTimer = setInterval(() => {
+      void this.refreshExpiringTokens().catch((err) =>
+        this.logger.warn({ err: (err as Error).message }, 'Periodic token refresh failed'),
+      );
+    }, 60 * 60 * 1000);
+  }
+
+  async refreshExpiringTokens() {
+    const threshold = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    const accounts = await this.prisma.facebookAccount.findMany({
+      where: {
+        tokenStatus: FacebookTokenStatus.ACTIVE,
+        tokenExpiresAt: { lte: threshold },
+      },
+    });
+    for (const account of accounts) {
+      try {
+        const token = this.encryption.decrypt(account.accessTokenEncrypted);
+        const refreshed = await this.metaApi.refreshLongLivedToken(token);
+        const expiresAt = refreshed.expiresIn
+          ? new Date(Date.now() + refreshed.expiresIn * 1000)
+          : new Date(Date.now() + 60 * 24 * 60 * 60 * 1000);
+        await this.prisma.facebookAccount.update({
+          where: { id: account.id },
+          data: {
+            accessTokenEncrypted: this.encryption.encrypt(refreshed.accessToken),
+            tokenExpiresAt: expiresAt,
+            tokenStatus: FacebookTokenStatus.ACTIVE,
+          },
+        });
+        await this.syncLegacyMetaAccounts(account.userId, account.id, refreshed.accessToken, expiresAt);
+      } catch (err) {
+        this.logger.warn({ accountId: account.id, err: (err as Error).message }, 'Token refresh failed');
+        await this.prisma.facebookAccount.update({
+          where: { id: account.id },
+          data: { tokenStatus: FacebookTokenStatus.EXPIRED },
+        });
+      }
+    }
+  }
+
+  async syncAllAssets(
+    userId: string,
+    facebookAccountId: string,
+    accessToken: string,
+    tokenExpiresAt: Date,
+    facebookUserId: string,
+  ) {
+    const encrypted = this.encryption.encrypt(accessToken);
+    const credentials = await this.metaAppCredentials.resolveForUser(userId);
+
+    const profile = await this.metaApi.getUserProfile(accessToken, credentials);
+    await this.prisma.facebookAccount.update({
+      where: { id: facebookAccountId },
+      data: {
+        name: profile.name,
+        email: profile.email,
+        pictureUrl: profile.picture?.data?.url,
+        accessTokenEncrypted: encrypted,
+        tokenExpiresAt,
+        tokenStatus: FacebookTokenStatus.ACTIVE,
+        lastSyncedAt: new Date(),
+      },
+    });
+
+    const adAccounts = await this.metaApi.getAdAccounts(accessToken, credentials);
+    const pages = await this.metaApi.getFacebookPages(accessToken, credentials);
+
+    for (const ad of adAccounts) {
+      const metaAdAccountId = ad.id.replace(/^act_/, '');
+      const metaAd = await this.prisma.metaAdAccount.upsert({
+        where: {
+          facebookAccountId_metaAdAccountId: { facebookAccountId, metaAdAccountId },
+        },
+        update: {
+          name: ad.name,
+          accountStatus: ad.account_status ?? null,
+          syncedAt: new Date(),
+        },
+        create: {
+          facebookAccountId,
+          metaAdAccountId,
+          name: ad.name,
+          accountStatus: ad.account_status ?? null,
+          syncedAt: new Date(),
+        },
+      });
+
+      await this.prisma.metaAccount.upsert({
+        where: { userId_metaAccountId: { userId, metaAccountId: metaAdAccountId } },
+        update: {
+          accountName: ad.name,
+          accessToken: encrypted,
+          tokenExpiresAt,
+          isActive: true,
+          facebookAccountId,
+          metaAdAccountDbId: metaAd.id,
+          metaUserId: facebookUserId,
+        },
+        create: {
+          userId,
+          metaUserId: facebookUserId,
+          metaAccountId: metaAdAccountId,
+          accountName: ad.name,
+          accessToken: encrypted,
+          tokenExpiresAt,
+          facebookAccountId,
+          metaAdAccountDbId: metaAd.id,
+        },
+      });
+    }
+
+    for (const page of pages) {
+      const savedPage = await this.prisma.facebookPage.upsert({
+        where: {
+          facebookAccountId_pageId: { facebookAccountId, pageId: page.id },
+        },
+        update: {
+          name: page.name,
+          category: page.category,
+          accessTokenEncrypted: page.access_token
+            ? this.encryption.encrypt(page.access_token)
+            : undefined,
+          syncedAt: new Date(),
+        },
+        create: {
+          facebookAccountId,
+          pageId: page.id,
+          name: page.name,
+          category: page.category,
+          accessTokenEncrypted: page.access_token
+            ? this.encryption.encrypt(page.access_token)
+            : null,
+          syncedAt: new Date(),
+        },
+      });
+
+      const ig = await this.metaApi.getInstagramBusinessAccount(
+        accessToken,
+        page.id,
+        credentials,
+      );
+      if (ig?.id) {
+        await this.prisma.instagramAccount.upsert({
+          where: {
+            facebookAccountId_instagramId: { facebookAccountId, instagramId: ig.id },
+          },
+          update: {
+            username: ig.username,
+            facebookPageId: page.id,
+            syncedAt: new Date(),
+          },
+          create: {
+            facebookAccountId,
+            facebookPageId: page.id,
+            instagramId: ig.id,
+            username: ig.username,
+            syncedAt: new Date(),
+          },
+        });
+        if (!savedPage.isSelected) {
+          const selectedPages = await this.prisma.facebookPage.count({
+            where: { facebookAccountId, isSelected: true },
+          });
+          if (selectedPages === 0) {
+            await this.prisma.facebookPage.update({
+              where: { id: savedPage.id },
+              data: { isSelected: true },
+            });
+            await this.prisma.instagramAccount.updateMany({
+              where: { facebookAccountId, instagramId: ig.id },
+              data: { isSelected: true },
+            });
+          }
+        }
+      }
+    }
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { selectedMetaAccountId: true },
+    });
+    if (!user?.selectedMetaAccountId && adAccounts.length > 0) {
+      const firstMetaAdAccountId = adAccounts[0].id.replace(/^act_/, '');
+      const metaAccount = await this.prisma.metaAccount.findFirst({
+        where: { userId, metaAccountId: firstMetaAdAccountId },
+      });
+      if (metaAccount) {
+        await this.selectAdAccount(userId, metaAccount.id);
+      }
+    }
+
+    return {
+      adAccounts: adAccounts.length,
+      pages: pages.length,
+    };
+  }
+
+  async selectAdAccount(userId: string, metaAccountDbId: string) {
+    const account = await this.prisma.metaAccount.findFirst({
+      where: { id: metaAccountDbId, userId, isActive: true },
+      include: { metaAdAccount: true },
+    });
+    if (!account) throw new Error('Meta account not found');
+
+    if (account.facebookAccountId) {
+      await this.prisma.metaAdAccount.updateMany({
+        where: { facebookAccountId: account.facebookAccountId },
+        data: { isSelected: false },
+      });
+      if (account.metaAdAccountDbId) {
+        await this.prisma.metaAdAccount.update({
+          where: { id: account.metaAdAccountDbId },
+          data: { isSelected: true },
+        });
+      }
+    }
+
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: { selectedMetaAccountId: metaAccountDbId },
+    });
+
+    return account;
+  }
+
+  async selectPage(userId: string, pageDbId: string) {
+    const page = await this.prisma.facebookPage.findFirst({
+      where: { id: pageDbId, facebookAccount: { userId } },
+    });
+    if (!page) throw new Error('Page not found');
+
+    await this.prisma.facebookPage.updateMany({
+      where: { facebookAccountId: page.facebookAccountId },
+      data: { isSelected: false },
+    });
+    await this.prisma.facebookPage.update({
+      where: { id: pageDbId },
+      data: { isSelected: true },
+    });
+    return page;
+  }
+
+  private async syncLegacyMetaAccounts(
+    userId: string,
+    facebookAccountId: string,
+    accessToken: string,
+    tokenExpiresAt: Date,
+  ) {
+    const encrypted = this.encryption.encrypt(accessToken);
+    await this.prisma.metaAccount.updateMany({
+      where: { userId, facebookAccountId },
+      data: { accessToken: encrypted, tokenExpiresAt },
+    });
+  }
+}

@@ -16,7 +16,11 @@ import {
   Zap,
 } from 'lucide-react';
 import { useAuthStore } from '@/stores/auth-store';
+import { signOutFirebase } from '@/lib/firebase/facebook-auth';
+import { isFirebaseConfigured } from '@/lib/firebase/config';
+import { api } from '@/lib/api';
 import { useTheme } from '@/components/theme-provider';
+import { MetaAccountSwitcher } from '@/components/meta/meta-account-switcher';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
@@ -38,7 +42,7 @@ const secondaryNav = [
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, logout } = useAuthStore();
+  const { user, logout, refreshToken } = useAuthStore();
   const { theme, toggle } = useTheme();
   const isAdmin = user?.roleName === 'ADMIN';
 
@@ -109,7 +113,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             variant="outline"
             size="sm"
             className="w-full"
-            onClick={() => {
+            onClick={async () => {
+              try {
+                if (refreshToken) await api.post('/auth/logout', { refreshToken });
+              } catch {
+                /* ignore */
+              }
+              if (isFirebaseConfigured()) {
+                try {
+                  await signOutFirebase();
+                } catch {
+                  /* ignore */
+                }
+              }
               logout();
               router.push('/login');
             }}
@@ -118,8 +134,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </Button>
         </div>
       </aside>
-      <main className="flex-1 overflow-auto">
-        <div className="max-w-7xl mx-auto p-6 md:p-8">{children}</div>
+      <main className="flex-1 overflow-auto flex flex-col">
+        <header className="sticky top-0 z-10 border-b border-border/60 bg-background/80 backdrop-blur px-6 md:px-8 py-3 flex items-center justify-end gap-4">
+          <MetaAccountSwitcher />
+        </header>
+        <div className="flex-1 max-w-7xl mx-auto w-full p-6 md:p-8">{children}</div>
       </main>
     </div>
   );

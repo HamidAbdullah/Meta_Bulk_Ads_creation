@@ -93,21 +93,31 @@ enum BudgetStrategy {
   ABO
 }
 
+enum FacebookTokenStatus {
+  ACTIVE
+  EXPIRED
+  REVOKED
+}
+
 model User {
-  id            String     @id @default(uuid())
-  email         String     @unique
-  passwordHash  String     @map("password_hash")
-  firstName     String?    @map("first_name")
-  lastName      String?    @map("last_name")
-  status        UserStatus @default(ACTIVE)
-  roleId        String     @map("role_id")
-  role          Role       @relation(fields: [roleId], references: [id])
-  refreshTokens RefreshToken[]
-  metaAccounts  MetaAccount[]
-  uploadJobs    UploadJob[]
-  auditLogs     AuditLog[]
-  createdAt     DateTime   @default(now()) @map("created_at")
-  updatedAt     DateTime   @updatedAt @map("updated_at")
+  id                    String     @id @default(uuid())
+  email                 String     @unique
+  passwordHash          String     @map("password_hash")
+  firstName             String?    @map("first_name")
+  lastName              String?    @map("last_name")
+  status                UserStatus @default(ACTIVE)
+  roleId                String     @map("role_id")
+  role                  Role       @relation(fields: [roleId], references: [id])
+  selectedMetaAccountId String?    @map("selected_meta_account_id")
+  selectedMetaAccount   MetaAccount? @relation("SelectedMetaAccount", fields: [selectedMetaAccountId], references: [id], onDelete: SetNull)
+  refreshTokens         RefreshToken[]
+  facebookAccounts      FacebookAccount[]
+  metaAppSettings       UserMetaAppSettings?
+  metaAccounts          MetaAccount[]
+  uploadJobs            UploadJob[]
+  auditLogs             AuditLog[]
+  createdAt             DateTime   @default(now()) @map("created_at")
+  updatedAt             DateTime   @updatedAt @map("updated_at")
 
   @@map("users")
 }
@@ -156,20 +166,115 @@ model RefreshToken {
   @@map("refresh_tokens")
 }
 
+model UserMetaAppSettings {
+  id                     String   @id @default(uuid())
+  userId                 String   @unique @map("user_id")
+  user                   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  metaAppId              String   @map("meta_app_id")
+  metaAppSecretEncrypted String   @map("meta_app_secret_encrypted")
+  createdAt              DateTime @default(now()) @map("created_at")
+  updatedAt              DateTime @updatedAt @map("updated_at")
+
+  @@map("user_meta_app_settings")
+}
+
+model FacebookAccount {
+  id                    String              @id @default(uuid())
+  userId                String              @map("user_id")
+  user                  User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  facebookUserId        String              @map("facebook_user_id")
+  name                  String?
+  email                 String?
+  pictureUrl            String?             @map("picture_url")
+  accessTokenEncrypted  String              @map("access_token_encrypted")
+  tokenExpiresAt        DateTime?           @map("token_expires_at")
+  scopes                String?
+  tokenStatus           FacebookTokenStatus @default(ACTIVE) @map("token_status")
+  isPrimary             Boolean             @default(true) @map("is_primary")
+  lastSyncedAt          DateTime?           @map("last_synced_at")
+  metaAdAccounts        MetaAdAccount[]
+  facebookPages         FacebookPage[]
+  instagramAccounts     InstagramAccount[]
+  metaAccounts          MetaAccount[]
+  createdAt             DateTime            @default(now()) @map("created_at")
+  updatedAt             DateTime            @updatedAt @map("updated_at")
+
+  @@unique([userId, facebookUserId])
+  @@map("facebook_accounts")
+}
+
+model MetaAdAccount {
+  id                String          @id @default(uuid())
+  facebookAccountId String          @map("facebook_account_id")
+  facebookAccount   FacebookAccount @relation(fields: [facebookAccountId], references: [id], onDelete: Cascade)
+  metaAdAccountId   String          @map("meta_ad_account_id")
+  name              String?
+  accountStatus     Int?            @map("account_status")
+  currency          String?
+  timezone          String?
+  isSelected        Boolean         @default(false) @map("is_selected")
+  metaAccount       MetaAccount?
+  syncedAt          DateTime?       @map("synced_at")
+  createdAt         DateTime        @default(now()) @map("created_at")
+  updatedAt         DateTime        @updatedAt @map("updated_at")
+
+  @@unique([facebookAccountId, metaAdAccountId])
+  @@map("meta_ad_accounts")
+}
+
+model FacebookPage {
+  id                   String          @id @default(uuid())
+  facebookAccountId    String          @map("facebook_account_id")
+  facebookAccount      FacebookAccount @relation(fields: [facebookAccountId], references: [id], onDelete: Cascade)
+  pageId               String          @map("page_id")
+  name                 String?
+  category             String?
+  accessTokenEncrypted String?         @map("access_token_encrypted")
+  isSelected           Boolean         @default(false) @map("is_selected")
+  syncedAt             DateTime?       @map("synced_at")
+  createdAt            DateTime        @default(now()) @map("created_at")
+  updatedAt            DateTime        @updatedAt @map("updated_at")
+
+  @@unique([facebookAccountId, pageId])
+  @@map("facebook_pages")
+}
+
+model InstagramAccount {
+  id                String          @id @default(uuid())
+  facebookAccountId String          @map("facebook_account_id")
+  facebookAccount   FacebookAccount @relation(fields: [facebookAccountId], references: [id], onDelete: Cascade)
+  facebookPageId    String          @map("facebook_page_id")
+  instagramId       String          @map("instagram_id")
+  username          String?
+  name              String?
+  isSelected        Boolean         @default(false) @map("is_selected")
+  syncedAt          DateTime?       @map("synced_at")
+  createdAt         DateTime        @default(now()) @map("created_at")
+  updatedAt         DateTime        @updatedAt @map("updated_at")
+
+  @@unique([facebookAccountId, instagramId])
+  @@map("instagram_accounts")
+}
+
 model MetaAccount {
-  id              String      @id @default(uuid())
-  userId          String      @map("user_id")
-  user            User        @relation(fields: [userId], references: [id], onDelete: Cascade)
-  metaUserId      String      @map("meta_user_id")
-  metaAccountId   String      @map("meta_account_id")
-  accountName     String?     @map("account_name")
-  accessToken     String      @map("access_token")
-  tokenExpiresAt  DateTime?   @map("token_expires_at")
-  isActive        Boolean     @default(true) @map("is_active")
-  campaigns       Campaign[]
-  uploadJobs      UploadJob[]
-  createdAt       DateTime    @default(now()) @map("created_at")
-  updatedAt       DateTime    @updatedAt @map("updated_at")
+  id                String           @id @default(uuid())
+  userId            String           @map("user_id")
+  user              User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  facebookAccountId String?          @map("facebook_account_id")
+  facebookAccount   FacebookAccount? @relation(fields: [facebookAccountId], references: [id], onDelete: SetNull)
+  metaAdAccountDbId String?          @unique @map("meta_ad_account_db_id")
+  metaAdAccount     MetaAdAccount?   @relation(fields: [metaAdAccountDbId], references: [id], onDelete: SetNull)
+  metaUserId        String           @map("meta_user_id")
+  metaAccountId     String           @map("meta_account_id")
+  accountName       String?          @map("account_name")
+  accessToken       String           @map("access_token")
+  tokenExpiresAt    DateTime?        @map("token_expires_at")
+  isActive          Boolean          @default(true) @map("is_active")
+  selectedByUsers   User[]           @relation("SelectedMetaAccount")
+  campaigns         Campaign[]
+  uploadJobs        UploadJob[]
+  createdAt         DateTime         @default(now()) @map("created_at")
+  updatedAt         DateTime         @updatedAt @map("updated_at")
 
   @@unique([userId, metaAccountId])
   @@map("meta_accounts")
