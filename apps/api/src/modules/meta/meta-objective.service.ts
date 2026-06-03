@@ -1,0 +1,101 @@
+import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  validateWebsiteTrafficAdCompatibility,
+  type ObjectiveCompatibilityResult,
+} from '@bulk-ads/shared';
+import { PrismaService } from '../../prisma/prisma.service';
+import { MetaService } from './meta.service';
+import { MetaApiService } from './meta-api.service';
+
+@Injectable()
+export class MetaObjectiveService {
+  constructor(
+    private prisma: PrismaService,
+    private metaService: MetaService,
+    private metaApi: MetaApiService,
+  ) {}
+
+  async validateCompatibility(
+    userId: string,
+    campaignId: string,
+    adSetId: string,
+    cta: string,
+    destinationUrl: string,
+    refreshFromMeta = true,
+  ): Promise<ObjectiveCompatibilityResult> {
+    const context = await this.resolveTargetingContext(userId, campaignId, adSetId, refreshFromMeta);
+    return validateWebsiteTrafficAdCompatibility(context, { cta, destinationUrl });
+  }
+
+  async validateJob(
+    userId: string,
+    job: {
+      campaignId: string;
+      adSetId: string;
+      cta: string;
+      destinationUrl: string;
+    },
+  ): Promise<ObjectiveCompatibilityResult> {
+    return this.validateCompatibility(
+      userId,
+      job.campaignId,
+      job.adSetId,
+      job.cta,
+      job.destinationUrl,
+      true,
+    );
+  }
+
+  private async resolveTargetingContext(
+    userId: string,
+    campaignDbId: string,
+    adSetDbId: string,
+    refreshFromMeta: boolean,
+  ) {
+    const campaign = await this.prisma.campaign.findFirst({
+      where: { id: campaignDbId },
+      include: { metaAccount: true },
+    });
+    if (!campaign || campaign.metaAccount.userId !== userId) {
+      throw new NotFoundException('Campaign not found');
+    }
+
+    const adSet = await this.prisma.adSet.findFirst({
+      where: { id: adSetDbId, campaignId: campaignDbId },
+    });
+    if (!adSet) throw new NotFoundException('Ad set not found');
+
+    if (refreshFromMeta) {
+      const accessToken = await this.metaService.getAccessToken(campaign.metaAccount.id);
+      const [liveCampaign, liveAdSet] = await Promise.all([
+        this.metaApi.getCampaign(accessToken, campaign.metaCampaignId),
+        this.metaApi.getAdSet(accessToken, adSet.metaAdSetId),
+      ]);
+
+      await this.prisma.campaign.update({
+        where: { id: campaign.id },
+        data: { objective: liveCampaign.objective ?? null, syncedAt: new Date() },
+      });
+      await this.prisma.adSet.update({
+        where: { id: adSet.id },
+        data: {
+          optimizationGoal: liveAdSet.optimization_goal ?? null,
+          destinationType: liveAdSet.destination_type ?? null,
+          syncedAt: new Date(),
+        },
+      });
+
+      return {
+        campaignObjective: liveCampaign.objective ?? null,
+        optimizationGoal: liveAdSet.optimization_goal ?? null,
+        destinationType: liveAdSet.destination_type ?? null,
+      };
+    }
+
+    return {
+      campaignObjective: campaign.objective,
+      optimizationGoal: adSet.optimizationGoal,
+      destinationType: adSet.destinationType,
+    };
+  }
+}

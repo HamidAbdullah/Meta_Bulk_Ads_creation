@@ -11,11 +11,20 @@ import { PERMISSIONS } from '@bulk-ads/shared';
 export class UsersController {
   constructor(private usersService: UsersService) {}
 
+  @Get('roles/list')
+  @RequirePermissions(PERMISSIONS.ROLES_MANAGE)
+  @ApiOperation({ summary: 'List roles and permissions' })
+  roles() {
+    return this.usersService.listRoles();
+  }
+
   @Get()
   @RequirePermissions(PERMISSIONS.USERS_READ)
   @ApiOperation({ summary: 'List users' })
-  findAll(@Query('page') page?: number, @Query('limit') limit?: number) {
-    return this.usersService.findAll(page, limit);
+  findAll(@Query('page') page?: string, @Query('limit') limit?: string) {
+    const pageNum = page ? parseInt(page, 10) : 1;
+    const limitNum = limit ? parseInt(limit, 10) : 20;
+    return this.usersService.findAll(Number.isFinite(pageNum) ? pageNum : 1, Number.isFinite(limitNum) ? limitNum : 20);
   }
 
   @Patch(':id')
@@ -23,12 +32,5 @@ export class UsersController {
   @ApiOperation({ summary: 'Update user' })
   update(@Param('id') id: string, @Body() dto: UpdateUserDto) {
     return this.usersService.update(id, dto);
-  }
-
-  @Get('roles/list')
-  @RequirePermissions(PERMISSIONS.ROLES_MANAGE)
-  @ApiOperation({ summary: 'List roles and permissions' })
-  roles() {
-    return this.usersService.listRoles();
   }
 }

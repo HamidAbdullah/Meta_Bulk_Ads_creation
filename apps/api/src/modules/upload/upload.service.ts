@@ -1,10 +1,11 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { JobStatus } from '@prisma/client';
-import { groupCreativesByIndex } from '@bulk-ads/shared';
+import type { ValidationReport } from '@bulk-ads/shared';
 import { PrismaService } from '../../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import { ValidationService } from '../validation/validation.service';
 import { QueueOrchestratorService } from '../queue/queue-orchestrator.service';
+import { MetaObjectiveService } from '../meta/meta-objective.service';
 import { LaunchJobDto } from './dto/launch-job.dto';
 
 @Injectable()
@@ -14,32 +15,45 @@ export class UploadService {
     private storage: StorageService,
     private validation: ValidationService,
     private queueOrchestrator: QueueOrchestratorService,
+    private metaObjectiveService: MetaObjectiveService,
   ) {}
 
-  async validateUpload(jobId: string, userId: string, files: Express.Multer.File[]) {
+  async validateUpload(
+    jobId: string,
+    userId: string,
+    files: Express.Multer.File[],
+    relativePaths?: string[],
+  ) {
     const job = await this.getJobForUser(jobId, userId);
     await this.prisma.uploadJob.update({
       where: { id: jobId },
       data: { status: JobStatus.VALIDATING },
     });
 
-    const report = await this.validation.validateFromUpload(files);
+    const report = await this.validation.validateFromUpload(files, relativePaths);
+    const objectiveCheck = await this.metaObjectiveService.validateJob(userId, {
+      campaignId: job.campaignId,
+      adSetId: job.adSetId,
+      cta: job.cta,
+      destinationUrl: job.destinationUrl,
+    });
+    const mergedReport = this.mergeObjectiveIntoReport(report, objectiveCheck);
     const storagePath = await this.storage.saveJobFolder(jobId, files);
 
     await this.prisma.uploadJob.update({
       where: { id: jobId },
       data: {
-        validationReport: report as object,
+        validationReport: mergedReport as object,
         storagePath,
-        status: report.valid ? JobStatus.PENDING : JobStatus.VALIDATION_FAILED,
+        status: mergedReport.valid ? JobStatus.PENDING : JobStatus.VALIDATION_FAILED,
       },
     });
 
-    if (report.valid) {
-      await this.persistCreativeGroups(jobId, storagePath, report);
+    if (mergedReport.valid) {
+      await this.persistCreativeGroups(jobId, storagePath, mergedReport);
     }
 
-    return { jobId, report, storagePath };
+    return { jobId, report: mergedReport, storagePath };
   }
 
   async launch(jobId: string, userId: string, dto: LaunchJobDto) {
@@ -47,9 +61,21 @@ export class UploadService {
     if (!job.validationReport) {
       throw new BadRequestException('Run validation before launch');
     }
-    const report = job.validationReport as { valid?: boolean };
+    const report = job.validationReport as unknown as ValidationReport;
     if (!report.valid) {
-      throw new BadRequestException('Validation failed - cannot launch');
+      throw new BadRequestException(
+        report.objectiveMessage ?? 'Validation failed - cannot launch',
+      );
+    }
+
+    const objectiveCheck = await this.metaObjectiveService.validateJob(userId, {
+      campaignId: job.campaignId,
+      adSetId: job.adSetId,
+      cta: job.cta,
+      destinationUrl: job.destinationUrl,
+    });
+    if (!objectiveCheck.compatible) {
+      throw new BadRequestException(objectiveCheck.message ?? 'Campaign objective is not compatible with website traffic ads');
     }
     if (!job.storagePath) {
       throw new BadRequestException('No creatives uploaded');
@@ -68,16 +94,36 @@ export class UploadService {
     return { jobId, status: JobStatus.QUEUED };
   }
 
+  private mergeObjectiveIntoReport(
+    report: ValidationReport,
+    objectiveCheck: { compatible: boolean; message?: string; details: string[] },
+  ): ValidationReport {
+    if (objectiveCheck.compatible) {
+      return { ...report, objectiveCompatible: true };
+    }
+
+    return {
+      ...report,
+      valid: false,
+      objectiveCompatible: false,
+      objectiveMessage: objectiveCheck.message,
+      issues: [
+        ...report.issues,
+        {
+          creativeIndex: '*',
+          code: 'OBJECTIVE_MISMATCH',
+          message: objectiveCheck.message ?? 'Campaign objective mismatch',
+        },
+      ],
+    };
+  }
+
   private async persistCreativeGroups(
     jobId: string,
     storagePath: string,
     report: { creatives: { index: string; valid: boolean }[] },
   ) {
-    const folderFiles: Record<string, string[]> = {};
-    // Re-scan from storage for grouping
-    const groups = groupCreativesByIndex(
-      await this.scanFromJob(jobId, storagePath),
-    );
+    const groups = await this.validation.getGroupedCreativesFromStorage(storagePath);
 
     await this.prisma.creativeGroup.deleteMany({ where: { uploadJobId: jobId } });
 
@@ -103,23 +149,6 @@ export class UploadService {
       where: { id: jobId },
       data: { totalCreatives: groups.length },
     });
-  }
-
-  private async scanFromJob(jobId: string, storagePath: string) {
-    const { promises: fs } = await import('fs');
-    const path = await import('path');
-    const { REQUIRED_FOLDERS } = await import('@bulk-ads/shared');
-    const result: Record<string, string[]> = {};
-    for (const folder of REQUIRED_FOLDERS) {
-      result[folder] = [];
-      try {
-        const entries = await fs.readdir(path.join(storagePath, folder));
-        result[folder] = entries;
-      } catch {
-        result[folder] = [];
-      }
-    }
-    return result;
   }
 
   private async getJobForUser(jobId: string, userId: string) {

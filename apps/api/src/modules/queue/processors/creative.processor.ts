@@ -6,7 +6,6 @@ import { QUEUE_NAMES } from '@bulk-ads/shared';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { MetaApiService } from '../../meta/meta-api.service';
 import { MetaService } from '../../meta/meta.service';
-import { ConfigService } from '@nestjs/config';
 
 interface CreativePayload {
   jobId: string;
@@ -21,7 +20,6 @@ export class CreativeProcessor extends WorkerHost {
     private prisma: PrismaService,
     private metaApi: MetaApiService,
     private metaService: MetaService,
-    private config: ConfigService,
     @InjectQueue(QUEUE_NAMES.AD_CREATION) private adQueue: Queue,
   ) {
     super();
@@ -49,11 +47,13 @@ export class CreativeProcessor extends WorkerHost {
     }
 
     const accessToken = await this.metaService.getAccessToken(uploadJob.metaAccountId);
-    const pageId = this.config.getOrThrow('META_PAGE_ID');
+    const pageId = this.metaService.getPageId();
+    const instagramUserId = await this.metaService.resolveInstagramUserId(accessToken);
 
     const result = await this.metaApi.createAdCreative(accessToken, uploadJob.metaAccount.metaAccountId, {
       name: `${uploadJob.name} - Creative ${group.index}`,
       pageId,
+      instagramUserId,
       link: uploadJob.destinationUrl,
       message: uploadJob.primaryText,
       headline: uploadJob.headline,

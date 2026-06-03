@@ -4,11 +4,12 @@ import {
   BadRequestException,
   ForbiddenException,
 } from '@nestjs/common';
-import { JobStatus, PublishStatus } from '@prisma/client';
+import { JobStatus, MediaType, PublishStatus } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateJobDto } from './dto/create-job.dto';
 import { QueueOrchestratorService } from '../queue/queue-orchestrator.service';
 import { JobProgressGateway } from '../websocket/job-progress.gateway';
+import { MetaObjectiveService } from '../meta/meta-objective.service';
 import { toJobProgress } from './job-progress.util';
 
 @Injectable()
@@ -17,9 +18,21 @@ export class JobsService {
     private prisma: PrismaService,
     private queueOrchestrator: QueueOrchestratorService,
     private progressGateway: JobProgressGateway,
+    private metaObjectiveService: MetaObjectiveService,
   ) {}
 
   async create(userId: string, dto: CreateJobDto) {
+    const objectiveCheck = await this.metaObjectiveService.validateCompatibility(
+      userId,
+      dto.campaignId,
+      dto.adSetId,
+      dto.cta,
+      dto.destinationUrl,
+    );
+    if (!objectiveCheck.compatible) {
+      throw new BadRequestException(objectiveCheck.message ?? 'Campaign objective is not compatible with website traffic ads');
+    }
+
     const job = await this.prisma.uploadJob.create({
       data: {
         userId,
@@ -27,6 +40,7 @@ export class JobsService {
         campaignId: dto.campaignId,
         adSetId: dto.adSetId,
         name: dto.name,
+        mediaType: dto.mediaType as MediaType,
         publishStatus: dto.publishStatus as PublishStatus,
         primaryText: dto.primaryText,
         headline: dto.headline,
@@ -86,8 +100,11 @@ export class JobsService {
 
   async cancel(id: string, userId: string, roleName: string) {
     const job = await this.findOne(id, userId, roleName);
-    if (job.status === JobStatus.COMPLETED || job.status === JobStatus.CANCELLED) {
-      throw new BadRequestException('Job cannot be cancelled');
+    if (job.status === JobStatus.CANCELLED) {
+      return job;
+    }
+    if (job.status === JobStatus.COMPLETED) {
+      throw new BadRequestException('Completed jobs cannot be cancelled');
     }
     await this.queueOrchestrator.cancelJob(id);
     const updated = await this.prisma.uploadJob.update({
@@ -100,9 +117,23 @@ export class JobsService {
 
   async retry(id: string, userId: string, roleName: string) {
     const job = await this.findOne(id, userId, roleName);
-    if (job.status !== JobStatus.FAILED && job.status !== JobStatus.PARTIALLY_FAILED) {
-      throw new BadRequestException('Only failed jobs can be retried');
+    const canRetry =
+      job.status === JobStatus.FAILED ||
+      job.status === JobStatus.PARTIALLY_FAILED ||
+      (job.failedAds > 0 &&
+        job.status !== JobStatus.CANCELLED &&
+        job.status !== JobStatus.COMPLETED);
+
+    if (!canRetry) {
+      throw new BadRequestException(
+        `Only failed jobs can be retried (status: ${job.status}, failed ads: ${job.failedAds})`,
+      );
     }
+
+    if (job.mediaType === MediaType.VIDEO) {
+      throw new BadRequestException('Video bulk upload is not supported yet');
+    }
+
     await this.queueOrchestrator.retryFailed(id);
     return this.findOne(id, userId, roleName);
   }

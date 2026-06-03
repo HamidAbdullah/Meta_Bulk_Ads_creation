@@ -1,138 +1,145 @@
 import { Injectable } from '@nestjs/common';
 import * as path from 'path';
 import * as fs from 'fs/promises';
-import sharp from 'sharp';
 import {
   REQUIRED_FOLDERS,
-  CREATIVE_DIMENSIONS,
-  CREATIVE_FOLDERS,
   buildValidationReport,
-  isImageFile,
+  collectFolderFilesFromPaths,
+  resolveUploadRelativePaths,
+  groupCreativesByIndex,
+  parseUploadFilePath,
   parseCreativeIndex,
+  normalizeFolderName,
+  folderKeyToAssetType,
+  hasReadableImageHeader,
 } from '@bulk-ads/shared';
-import type { CreativeFolderKey } from '@bulk-ads/shared';
+import type { CreativeFolderKey, UnreadableAssetRef } from '@bulk-ads/shared';
 
 @Injectable()
 export class ValidationService {
   async validateFromStorage(storagePath: string) {
-    const folderFiles = await this.scanFolder(storagePath);
-    const dimensionChecks = await this.checkDimensions(storagePath, folderFiles);
-    return buildValidationReport(folderFiles, dimensionChecks);
+    const { folderFiles, pathMap } = await this.scanFolder(storagePath);
+    const unreadableAssets = await this.checkReadableFromStorage(storagePath, folderFiles, pathMap);
+    return buildValidationReport(folderFiles, unreadableAssets);
   }
 
-  async validateFromUpload(files: Express.Multer.File[]) {
-    const folderFiles: Record<string, string[]> = {};
-    for (const folder of REQUIRED_FOLDERS) {
-      folderFiles[folder] = [];
-    }
+  async validateFromUpload(files: Express.Multer.File[], pathOverrides?: string[]) {
+    const relativePaths = resolveUploadRelativePaths(files, pathOverrides);
+    files.forEach((file, i) => {
+      file.originalname = relativePaths[i]!;
+    });
 
-    for (const file of files) {
-      const normalized = file.originalname.replace(/\\/g, '/');
-      const parts = normalized.split('/');
-      if (parts.length < 2) continue;
-      const folder = parts[parts.length - 2];
-      const filename = parts[parts.length - 1];
-      if (REQUIRED_FOLDERS.includes(folder as typeof REQUIRED_FOLDERS[number]) && isImageFile(filename)) {
-        folderFiles[folder].push(filename);
-      }
-    }
-
-    const dimensionChecks = await this.checkDimensionsFromBuffers(files);
-    return buildValidationReport(folderFiles, dimensionChecks);
+    const { folderFiles } = collectFolderFilesFromPaths(relativePaths);
+    const unreadableAssets = await this.checkReadableFromUpload(files);
+    return buildValidationReport(folderFiles, unreadableAssets);
   }
 
-  private async scanFolder(root: string): Promise<Record<string, string[]>> {
-    const result: Record<string, string[]> = {};
-    for (const folder of REQUIRED_FOLDERS) {
-      result[folder] = [];
-      const folderPath = path.join(root, folder);
+  /** Recursively find 1080X1080 / 1080x1080 / etc. under any parent folder (e.g. Casuals/) */
+  private async scanFolder(root: string): Promise<{
+    folderFiles: Record<string, string[]>;
+    pathMap: Record<string, string>;
+  }> {
+    const folderFiles = Object.fromEntries(REQUIRED_FOLDERS.map((f) => [f, [] as string[]])) as Record<
+      string,
+      string[]
+    >;
+    const pathMap: Record<string, string> = {};
+
+    const walk = async (dir: string, relPrefix: string) => {
+      let entries;
       try {
-        const entries = await fs.readdir(folderPath);
-        result[folder] = entries.filter(isImageFile);
+        entries = await fs.readdir(dir, { withFileTypes: true });
       } catch {
-        result[folder] = [];
+        return;
       }
-    }
-    return result;
+
+      for (const entry of entries) {
+        const relPath = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+        const fullPath = path.join(dir, entry.name);
+
+        if (entry.isDirectory()) {
+          const folderKey = normalizeFolderName(entry.name);
+          if (folderKey) {
+            const files = await fs.readdir(fullPath);
+            for (const filename of files.filter((f) => /\.(jpg|jpeg|png|webp)$/i.test(f))) {
+              folderFiles[folderKey].push(filename);
+              pathMap[`${folderKey}/${filename}`] = `${relPath}/${filename}`;
+            }
+          } else {
+            await walk(fullPath, relPath);
+          }
+        }
+      }
+    };
+
+    await walk(root, '');
+    return { folderFiles, pathMap };
   }
 
-  private async checkDimensions(
+  private async checkReadableFromStorage(
     root: string,
     folderFiles: Record<string, string[]>,
-  ): Promise<
-    Record<string, Partial<Record<CreativeFolderKey, { width: number; height: number; valid: boolean }>>>
-  > {
-    const checks: Record<string, Partial<Record<CreativeFolderKey, { width: number; height: number; valid: boolean }>>> = {};
-    const indexMap = new Map<string, Map<CreativeFolderKey, string>>();
+    pathMap: Record<string, string>,
+  ): Promise<UnreadableAssetRef[]> {
+    const unreadable: UnreadableAssetRef[] = [];
 
     for (const folder of REQUIRED_FOLDERS) {
-      for (const file of folderFiles[folder] ?? []) {
-        const idx = parseCreativeIndex(file);
+      for (const filename of folderFiles[folder] ?? []) {
+        const idx = parseCreativeIndex(filename);
         if (!idx) continue;
-        if (!indexMap.has(idx)) indexMap.set(idx, new Map());
-        indexMap.get(idx)!.set(folder as CreativeFolderKey, file);
-      }
-    }
 
-    for (const [idx, files] of indexMap) {
-      checks[idx] = {};
-      for (const [folder, filename] of files) {
-        const filePath = path.join(root, folder, filename);
+        const rel = pathMap[`${folder}/${filename}`] ?? `${folder}/${filename}`;
+        const filePath = path.join(root, rel);
+
         try {
-          const meta = await sharp(filePath).metadata();
-          const expected = CREATIVE_DIMENSIONS[folder];
-          const valid =
-            meta.width === expected.width && meta.height === expected.height;
-          checks[idx][folder] = {
-            width: meta.width ?? 0,
-            height: meta.height ?? 0,
-            valid,
-          };
+          const buffer = await fs.readFile(filePath);
+          if (!hasReadableImageHeader(buffer)) {
+            unreadable.push({ index: idx, folder: folder as CreativeFolderKey, filename });
+          }
         } catch {
-          checks[idx][folder] = { width: 0, height: 0, valid: false };
+          unreadable.push({ index: idx, folder: folder as CreativeFolderKey, filename });
         }
       }
     }
-    return checks;
+
+    return unreadable;
   }
 
-  private async checkDimensionsFromBuffers(files: Express.Multer.File[]) {
-    const checks: Record<string, Partial<Record<CreativeFolderKey, { width: number; height: number; valid: boolean }>>> = {};
+  private async checkReadableFromUpload(files: Express.Multer.File[]): Promise<UnreadableAssetRef[]> {
+    const unreadable: UnreadableAssetRef[] = [];
 
     for (const file of files) {
-      const normalized = file.originalname.replace(/\\/g, '/');
-      const parts = normalized.split('/');
-      if (parts.length < 2) continue;
-      const folder = parts[parts.length - 2] as CreativeFolderKey;
-      const filename = parts[parts.length - 1];
-      const idx = parseCreativeIndex(filename);
-      if (!idx || !REQUIRED_FOLDERS.includes(folder)) continue;
+      const parsed = parseUploadFilePath(file.originalname);
+      if (!parsed) continue;
+
+      const idx = parseCreativeIndex(parsed.filename);
+      if (!idx) continue;
 
       try {
-        const meta = await sharp(file.buffer).metadata();
-        const expected = CREATIVE_DIMENSIONS[folder];
-        if (!checks[idx]) checks[idx] = {};
-        checks[idx][folder] = {
-          width: meta.width ?? 0,
-          height: meta.height ?? 0,
-          valid: meta.width === expected.width && meta.height === expected.height,
-        };
+        const buffer = await this.readMulterFile(file);
+        if (!hasReadableImageHeader(buffer)) {
+          unreadable.push({ index: idx, folder: parsed.folder, filename: parsed.filename });
+        }
       } catch {
-        if (!checks[idx]) checks[idx] = {};
-        checks[idx][folder] = { width: 0, height: 0, valid: false };
+        unreadable.push({ index: idx, folder: parsed.folder, filename: parsed.filename });
       }
     }
-    return checks;
+
+    return unreadable;
+  }
+
+  private async readMulterFile(file: Express.Multer.File): Promise<Buffer | null> {
+    if (file.buffer?.length) return file.buffer;
+    if (file.path) return fs.readFile(file.path);
+    return null;
   }
 
   folderToAssetType(folder: string): 'SQUARE' | 'STORY' | 'LANDSCAPE' {
-    switch (folder) {
-      case CREATIVE_FOLDERS.SQUARE:
-        return 'SQUARE';
-      case CREATIVE_FOLDERS.STORY:
-        return 'STORY';
-      default:
-        return 'LANDSCAPE';
-    }
+    return folderKeyToAssetType(folder as CreativeFolderKey);
+  }
+
+  async getGroupedCreativesFromStorage(storagePath: string) {
+    const { folderFiles, pathMap } = await this.scanFolder(storagePath);
+    return groupCreativesByIndex(folderFiles, pathMap);
   }
 }

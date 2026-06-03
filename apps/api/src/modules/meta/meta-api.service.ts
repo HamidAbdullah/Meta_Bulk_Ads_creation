@@ -3,6 +3,11 @@ import { ConfigService } from '@nestjs/config';
 import { createHash } from 'crypto';
 import { withExponentialRetry, isRateLimitError, isNetworkError } from '../../common/utils/retry.util';
 import { isMockMeta } from '../../config/local.config';
+import {
+  buildPlacementCreativePayload,
+  validatePlacementCreativePayload,
+  type PlacementCreativeInput,
+} from './meta-creative.builder';
 
 export interface MetaAdAccount {
   id: string;
@@ -14,12 +19,15 @@ export interface MetaCampaign {
   id: string;
   name: string;
   status: string;
+  objective?: string;
 }
 
 export interface MetaAdSet {
   id: string;
   name: string;
   status: string;
+  optimization_goal?: string;
+  destination_type?: string;
 }
 
 export interface MetaImageUploadResult {
@@ -96,27 +104,80 @@ export class MetaApiService {
 
   async getCampaigns(accessToken: string, adAccountId: string): Promise<MetaCampaign[]> {
     if (isMockMeta()) {
-      return [{ id: 'demo-campaign-1', name: 'Demo Campaign', status: 'ACTIVE' }];
+      return [{ id: 'demo-campaign-1', name: 'Demo Campaign', status: 'ACTIVE', objective: 'OUTCOME_TRAFFIC' }];
     }
     const accountId = adAccountId.startsWith('act_') ? adAccountId : `act_${adAccountId}`;
     const data = await this.graphGet<{ data: MetaCampaign[] }>(
       accessToken,
       `${accountId}/campaigns`,
-      { fields: 'id,name,status', limit: '500' },
+      { fields: 'id,name,status,objective', limit: '500' },
     );
     return data.data ?? [];
   }
 
+  async getCampaign(accessToken: string, campaignId: string): Promise<MetaCampaign> {
+    if (isMockMeta()) {
+      return { id: campaignId, name: 'Demo Campaign', status: 'ACTIVE', objective: 'OUTCOME_TRAFFIC' };
+    }
+    return this.graphGet<MetaCampaign>(accessToken, campaignId, {
+      fields: 'id,name,status,objective',
+    });
+  }
+
   async getAdSets(accessToken: string, campaignId: string): Promise<MetaAdSet[]> {
     if (isMockMeta()) {
-      return [{ id: 'demo-adset-1', name: 'Demo Ad Set', status: 'ACTIVE' }];
+      return [
+        {
+          id: 'demo-adset-1',
+          name: 'Demo Ad Set',
+          status: 'ACTIVE',
+          optimization_goal: 'LINK_CLICKS',
+          destination_type: 'WEBSITE',
+        },
+      ];
     }
     const data = await this.graphGet<{ data: MetaAdSet[] }>(
       accessToken,
       `${campaignId}/adsets`,
-      { fields: 'id,name,status', limit: '500' },
+      { fields: 'id,name,status,optimization_goal,destination_type', limit: '500' },
     );
     return data.data ?? [];
+  }
+
+  async getAdSet(accessToken: string, adSetId: string): Promise<MetaAdSet> {
+    if (isMockMeta()) {
+      return {
+        id: adSetId,
+        name: 'Demo Ad Set',
+        status: 'ACTIVE',
+        optimization_goal: 'LINK_CLICKS',
+        destination_type: 'WEBSITE',
+      };
+    }
+    return this.graphGet<MetaAdSet>(accessToken, adSetId, {
+      fields: 'id,name,status,optimization_goal,destination_type',
+    });
+  }
+
+  async getInstagramBusinessAccount(
+    accessToken: string,
+    pageId: string,
+  ): Promise<{ id: string; username?: string } | null> {
+    if (isMockMeta()) {
+      return { id: 'mock-instagram-user-id', username: 'mock_ig' };
+    }
+    try {
+      const data = await this.graphGet<{
+        instagram_business_account?: { id: string; username?: string };
+      }>(accessToken, pageId, { fields: 'instagram_business_account{id,username}' });
+      return data.instagram_business_account ?? null;
+    } catch (err) {
+      this.logger.warn(
+        { pageId, err: (err as Error).message },
+        'Could not fetch Instagram business account from Page',
+      );
+      return null;
+    }
   }
 
   async uploadImage(
@@ -129,27 +190,18 @@ export class MetaApiService {
       const hash = createHash('md5').update(imageBuffer).digest('hex').slice(0, 16);
       return { hash: `mock_${hash}_${filename}` };
     }
-    const accountId = adAccountId.startsWith('act_') ? adAccountId : `act_${adAccountId}`;
-    const FormData = (await import('form-data')).default;
-    const form = new FormData();
-    form.append('access_token', accessToken);
-    form.append('filename', filename);
-    form.append('bytes', imageBuffer, { filename });
+    if (!imageBuffer?.length) {
+      throw new Error(`Empty image buffer for ${filename}`);
+    }
 
-    const url = `${this.baseUrl}/${accountId}/adimages`;
-    await this.rateLimit();
-    const response = await withExponentialRetry(
-      async () => {
-        const res = await fetch(url, { method: 'POST', body: form as unknown as BodyInit });
-        const json = await res.json();
-        if (!res.ok) {
-          const err = new Error(JSON.stringify(json));
-          (err as { code?: number }).code = res.status;
-          throw err;
-        }
-        return json as { images: Record<string, { hash: string }> };
+    const accountId = adAccountId.startsWith('act_') ? adAccountId : `act_${adAccountId}`;
+    const response = await this.graphPost<{ images: Record<string, { hash: string }> }>(
+      accessToken,
+      `${accountId}/adimages`,
+      {
+        bytes: imageBuffer.toString('base64'),
+        name: filename,
       },
-      { retryOn: (e) => isRateLimitError(e) || isNetworkError(e) },
     );
 
     const hashes = Object.values(response.images ?? {});
@@ -160,40 +212,50 @@ export class MetaApiService {
   async createAdCreative(
     accessToken: string,
     adAccountId: string,
-    params: {
-      name: string;
-      pageId: string;
-      link: string;
-      message: string;
-      headline: string;
-      description: string;
-      callToAction: string;
-      imageHashes: { square: string; story: string; landscape: string };
-    },
+    params: PlacementCreativeInput & { name: string },
   ): Promise<MetaCreativeResult> {
     if (isMockMeta()) {
+      const mockPayload = buildPlacementCreativePayload(params);
+      const validation = validatePlacementCreativePayload(
+        mockPayload.object_story_spec,
+        mockPayload.asset_feed_spec,
+      );
+      this.logger.log({
+        msg: 'Meta creative payload (mock)',
+        creativeName: params.name,
+        generatedMetaPayload: mockPayload,
+        objectStorySpec: mockPayload.object_story_spec,
+        assetFeedSpec: mockPayload.asset_feed_spec,
+        childAttachmentsCount: validation.childAttachmentsCount,
+        interactiveComponentsSpecCount: validation.interactiveComponentsSpecCount,
+      });
       return { id: `mock_creative_${Date.now()}` };
     }
+
     const accountId = adAccountId.startsWith('act_') ? adAccountId : `act_${adAccountId}`;
-    const objectStorySpec = {
-      page_id: params.pageId,
-      link_data: {
-        link: params.link,
-        message: params.message,
-        name: params.headline,
-        description: params.description,
-        call_to_action: { type: params.callToAction, value: { link: params.link } },
-        image_hash: params.imageHashes.landscape,
-        child_attachments: [
-          { image_hash: params.imageHashes.square, link: params.link },
-          { image_hash: params.imageHashes.story, link: params.link },
-        ],
-      },
+    const { object_story_spec, asset_feed_spec } = buildPlacementCreativePayload(params);
+    const validation = validatePlacementCreativePayload(object_story_spec, asset_feed_spec);
+
+    const generatedMetaPayload = {
+      name: params.name,
+      object_story_spec,
+      asset_feed_spec,
     };
+
+    this.logger.log({
+      msg: 'Meta creative payload',
+      creativeName: params.name,
+      generatedMetaPayload,
+      objectStorySpec: object_story_spec,
+      assetFeedSpec: asset_feed_spec,
+      childAttachmentsCount: validation.childAttachmentsCount,
+      interactiveComponentsSpecCount: validation.interactiveComponentsSpecCount,
+    });
 
     const data = await this.graphPost<{ id: string }>(accessToken, `${accountId}/adcreatives`, {
       name: params.name,
-      object_story_spec: JSON.stringify(objectStorySpec),
+      object_story_spec: JSON.stringify(object_story_spec),
+      asset_feed_spec: JSON.stringify(asset_feed_spec),
     });
     return { id: data.id };
   }

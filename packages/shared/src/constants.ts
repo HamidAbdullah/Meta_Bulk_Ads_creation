@@ -4,13 +4,12 @@ export const CREATIVE_FOLDERS = {
   LANDSCAPE: '1200X628',
 } as const;
 
-export const CREATIVE_DIMENSIONS = {
-  [CREATIVE_FOLDERS.SQUARE]: { width: 1080, height: 1080 },
-  [CREATIVE_FOLDERS.STORY]: { width: 1080, height: 1920 },
-  [CREATIVE_FOLDERS.LANDSCAPE]: { width: 1200, height: 628 },
-} as const;
-
 export const REQUIRED_FOLDERS = Object.values(CREATIVE_FOLDERS);
+
+export const MEDIA_TYPES = {
+  IMAGE: 'IMAGE',
+  VIDEO: 'VIDEO',
+} as const;
 
 export const IMAGE_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.webp'] as const;
 

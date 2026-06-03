@@ -35,7 +35,7 @@ Meta Ads Bulk Upload Platform is an event-driven, horizontally scalable system f
 
 ## Upload Pipeline
 
-1. **Validation Queue** (inline in API) — folder structure, dimensions, index matching
+1. **Validation Queue** (inline in API) — folder structure, index matching, file readability
 2. **Asset Upload Queue** — upload images to Meta Ad Account (concurrency: 10)
 3. **Creative Queue** — create Meta ad creatives (concurrency: 5)
 4. **Ad Creation Queue** — create ads attached to ad set (concurrency: 5)

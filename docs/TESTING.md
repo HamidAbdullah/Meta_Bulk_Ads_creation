@@ -3,7 +3,7 @@
 ## Unit Tests
 
 - **Shared package**: creative grouping, validation report generation
-- **API services**: auth, validation dimension checks (mocked sharp)
+- **API services**: auth, validation folder/index checks (mocked sharp for readability)
 - **Utils**: exponential retry, rate limit detection
 
 Location: `apps/api/src/**/*.spec.ts`, `packages/shared/src/**/*.spec.ts`
@@ -34,7 +34,8 @@ Use Testcontainers for PostgreSQL + Redis in CI.
 
 - [ ] Folder with 3 aspect ratios and matching indexes
 - [ ] Missing asset shows in validation report
-- [ ] Invalid dimensions flagged
+- [ ] Invalid filenames flagged
+- [ ] Unreadable files flagged
 - [ ] Launch blocked when validation fails
 - [ ] WebSocket progress updates in real time
 - [ ] Retry failed creatives

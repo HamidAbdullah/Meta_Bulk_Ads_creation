@@ -40,7 +40,12 @@ export class StorageService {
         const relative = file.originalname.replace(/\\/g, '/');
         const target = path.join(dest, relative);
         await fs.mkdir(path.dirname(target), { recursive: true });
-        await fs.writeFile(target, file.buffer);
+        const data =
+          file.buffer?.length ? file.buffer : file.path ? await fs.readFile(file.path) : null;
+        if (!data?.length) {
+          throw new Error(`Empty upload for ${relative}`);
+        }
+        await fs.writeFile(target, data);
       }
       return dest;
     }
@@ -59,7 +64,15 @@ export class StorageService {
 
   async readFile(storagePath: string, relativePath: string): Promise<Buffer> {
     if (this.provider === 'local') {
-      return fs.readFile(path.join(storagePath, relativePath));
+      const absoluteRoot = path.isAbsolute(storagePath)
+        ? storagePath
+        : path.resolve(process.cwd(), storagePath);
+      const filePath = path.join(absoluteRoot, relativePath);
+      const buffer = await fs.readFile(filePath);
+      if (!buffer.length) {
+        throw new Error(`Empty file at ${filePath}`);
+      }
+      return buffer;
     }
     const key = `${storagePath}/${relativePath}`;
     const result = await this.s3!.getObject({ Bucket: this.bucket!, Key: key }).promise();

@@ -42,4 +42,8 @@ export class CreateJobDto {
   @ApiProperty({ enum: ['DRAFT', 'PUBLISH'] })
   @IsEnum(['DRAFT', 'PUBLISH'])
   publishStatus!: 'DRAFT' | 'PUBLISH';
+
+  @ApiProperty({ enum: ['IMAGE', 'VIDEO'], default: 'IMAGE' })
+  @IsEnum(['IMAGE', 'VIDEO'])
+  mediaType!: 'IMAGE' | 'VIDEO';
 }

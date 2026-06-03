@@ -1,22 +1,23 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { api } from '@/lib/api';
 import { isValidUrl, normalizeUrl } from '@/lib/url';
 import { useAuthStore } from '@/stores/auth-store';
-import { useWizardStore } from '@/stores/wizard-store';
+import { useWizardStore, WIZARD_MAX_STEP } from '@/stores/wizard-store';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
 import type { ValidationReport } from '@bulk-ads/shared';
-import { REQUIRED_FOLDERS } from '@bulk-ads/shared';
+import { REQUIRED_FOLDERS, isMessagingTargeting, validateWebsiteTrafficAdCompatibility } from '@bulk-ads/shared';
 
 const STEPS = [
+  'Media Type',
   'Connect Meta',
   'Campaign',
   'Ad Set',
@@ -44,37 +45,161 @@ export default function UploadJobPage() {
   const w = useWizardStore();
   const [files, setFiles] = useState<FileList | null>(null);
   const [formError, setFormError] = useState('');
+  const [syncError, setSyncError] = useState('');
+  const autoSyncedCampaignsFor = useRef<string | null>(null);
+  const autoSyncedAdSetsFor = useRef<string | null>(null);
 
   const { data: accounts } = useQuery({
     queryKey: ['meta-accounts'],
-    queryFn: () => api.get<{ id: string; accountName: string }[]>('/meta/accounts', token),
-    enabled: w.step >= 1 && !!token,
+    queryFn: () =>
+      api.get<{ id: string; accountName: string; metaAccountId: string }[]>('/meta/accounts', token),
+    enabled: w.step >= 2 && !!token,
+  });
+
+  const selectedAccount = accounts?.find((a) => a.id === w.metaAccountId);
+
+  const { data: metaStatus } = useQuery({
+    queryKey: ['meta-status'],
+    queryFn: () =>
+      api.get<{
+        instagram: {
+          ready: boolean;
+          instagramUserId: string | null;
+          instagramUsername?: string;
+          message?: string;
+        };
+      }>('/meta/status', token),
+    enabled: w.step >= 2 && !!token,
   });
 
   const syncCampaigns = useMutation({
     mutationFn: () =>
       api.post(`/meta/accounts/${w.metaAccountId}/sync-campaigns`, undefined, token),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['campaigns', w.metaAccountId] }),
+    onSuccess: () => {
+      setSyncError('');
+      qc.invalidateQueries({ queryKey: ['campaigns', w.metaAccountId] });
+    },
+    onError: (e: Error) => setSyncError(e.message),
   });
 
-  const { data: campaigns } = useQuery({
+  const {
+    data: campaigns,
+    isFetched: campaignsFetched,
+    isLoading: campaignsLoading,
+  } = useQuery({
     queryKey: ['campaigns', w.metaAccountId],
     queryFn: () =>
-      api.get<{ id: string; name: string }[]>(`/meta/accounts/${w.metaAccountId}/campaigns`, token),
-    enabled: w.step >= 2 && !!w.metaAccountId,
+      api.get<{ id: string; name: string; objective?: string | null }[]>(
+        `/meta/accounts/${w.metaAccountId}/campaigns`,
+        token,
+      ),
+    enabled: w.step >= 3 && !!w.metaAccountId && !!token,
   });
+
+  useEffect(() => {
+    if (autoSyncedCampaignsFor.current !== w.metaAccountId) {
+      autoSyncedCampaignsFor.current = null;
+    }
+  }, [w.metaAccountId]);
+
+  useEffect(() => {
+    if (
+      w.step === 3 &&
+      w.metaAccountId &&
+      campaignsFetched &&
+      !campaigns?.length &&
+      !syncCampaigns.isPending &&
+      autoSyncedCampaignsFor.current !== w.metaAccountId
+    ) {
+      autoSyncedCampaignsFor.current = w.metaAccountId;
+      syncCampaigns.mutate();
+    }
+  }, [w.step, w.metaAccountId, campaignsFetched, campaigns?.length, syncCampaigns.isPending]);
 
   const syncAdSets = useMutation({
     mutationFn: () =>
       api.post(`/meta/accounts/${w.metaAccountId}/sync-ad-sets/${w.campaignId}`, undefined, token),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['ad-sets', w.campaignId] }),
+    onSuccess: () => {
+      setSyncError('');
+      qc.invalidateQueries({ queryKey: ['ad-sets', w.campaignId] });
+    },
+    onError: (e: Error) => setSyncError(e.message),
   });
 
-  const { data: adSets } = useQuery({
+  const {
+    data: adSets,
+    isFetched: adSetsFetched,
+    isLoading: adSetsLoading,
+  } = useQuery({
     queryKey: ['ad-sets', w.campaignId],
     queryFn: () =>
-      api.get<{ id: string; name: string }[]>(`/meta/campaigns/${w.campaignId}/ad-sets`, token),
-    enabled: w.step >= 3 && !!w.campaignId,
+      api.get<
+        {
+          id: string;
+          name: string;
+          optimizationGoal?: string | null;
+          destinationType?: string | null;
+        }[]
+      >(`/meta/campaigns/${w.campaignId}/ad-sets`, token),
+    enabled: w.step >= 4 && !!w.campaignId && !!token,
+  });
+
+  useEffect(() => {
+    if (autoSyncedAdSetsFor.current !== w.campaignId) {
+      autoSyncedAdSetsFor.current = null;
+    }
+  }, [w.campaignId]);
+
+  useEffect(() => {
+    if (
+      w.step === 4 &&
+      w.campaignId &&
+      adSetsFetched &&
+      !adSets?.length &&
+      !syncAdSets.isPending &&
+      autoSyncedAdSetsFor.current !== w.campaignId
+    ) {
+      autoSyncedAdSetsFor.current = w.campaignId;
+      syncAdSets.mutate();
+    }
+  }, [w.step, w.campaignId, adSetsFetched, adSets?.length, syncAdSets.isPending]);
+
+  const selectedCampaign = campaigns?.find((c) => c.id === w.campaignId);
+  const selectedAdSet = adSets?.find((a) => a.id === w.adSetId);
+  const localObjectiveMismatch =
+    w.campaignId &&
+    w.adSetId &&
+    isMessagingTargeting({
+      campaignObjective: selectedCampaign?.objective,
+      optimizationGoal: selectedAdSet?.optimizationGoal,
+      destinationType: selectedAdSet?.destinationType,
+    });
+
+  const normalizedPreviewUrl =
+    w.destinationUrl && isValidUrl(w.destinationUrl) ? normalizeUrl(w.destinationUrl) : '';
+
+  const { data: objectiveCheck } = useQuery({
+    queryKey: ['objective-compatibility', w.campaignId, w.adSetId, w.cta, normalizedPreviewUrl],
+    queryFn: () => {
+      const params = new URLSearchParams({
+        campaignId: w.campaignId,
+        adSetId: w.adSetId,
+        cta: w.cta.trim().toUpperCase() || 'LEARN_MORE',
+        destinationUrl: normalizedPreviewUrl || 'https://example.com',
+      });
+      return api.get<{
+        compatible: boolean;
+        message?: string;
+        details: string[];
+      }>(`/meta/objective-compatibility?${params}`, token);
+    },
+    enabled:
+      w.step >= 5 &&
+      !!w.campaignId &&
+      !!w.adSetId &&
+      !!w.cta.trim() &&
+      !!normalizedPreviewUrl &&
+      !!token,
   });
 
   const createJob = useMutation({
@@ -93,6 +218,7 @@ export default function UploadJobPage() {
           metaAccountId: w.metaAccountId,
           campaignId: w.campaignId,
           adSetId: w.adSetId,
+          mediaType: w.mediaType,
           ...payload,
         },
         token,
@@ -110,21 +236,30 @@ export default function UploadJobPage() {
       if (!files?.length || !w.jobId) throw new Error('Missing files or job');
       const fd = new FormData();
       Array.from(files).forEach((f) => {
-        const path = (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name;
-        fd.append('files', f, path);
+        const relativePath =
+          (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name;
+        fd.append('files', f);
+        fd.append('relativePaths', relativePath);
       });
-      return api.upload<{ report: ValidationReport }>(`/upload/jobs/${w.jobId}/validate`, fd, token);
+      return api.upload<{ jobId: string; report: ValidationReport; storagePath: string }>(
+        `/upload/jobs/${w.jobId}/validate`,
+        fd,
+        token,
+      );
     },
     onSuccess: (res) => {
+      setFormError('');
       w.setField('validationReport', res.report);
       w.nextStep();
     },
+    onError: (e: Error) => setFormError(e.message),
   });
 
   const launch = useMutation({
     mutationFn: () =>
       api.post(`/upload/jobs/${w.jobId}/launch`, { publishStatus: w.publishStatus }, token),
     onSuccess: () => router.push(`/jobs/${w.jobId}`),
+    onError: (e: Error) => setFormError(e.message),
   });
 
   const report = w.validationReport as ValidationReport | null;
@@ -139,11 +274,47 @@ export default function UploadJobPage() {
           </span>
         ))}
       </div>
-      <Progress value={(w.step / 7) * 100} />
+      <Progress value={(w.step / WIZARD_MAX_STEP) * 100} />
 
       {w.step === 1 && (
         <Card>
-          <CardHeader><CardTitle>Step 1: Meta Account</CardTitle></CardHeader>
+          <CardHeader><CardTitle>Step 1: Media Type</CardTitle></CardHeader>
+          <CardContent className="space-y-4">
+            <p className="text-sm text-muted-foreground">
+              Choose the type of creative assets you will upload for each ad.
+            </p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => w.setField('mediaType', 'IMAGE')}
+                className={`rounded-lg border p-4 text-left transition-colors ${
+                  w.mediaType === 'IMAGE' ? 'border-primary bg-primary/5' : 'border-border'
+                }`}
+              >
+                <p className="font-medium">Image Ads</p>
+                <p className="text-sm text-muted-foreground mt-1">
+                  Upload 1080X1080, 1080X1920, and 1200X628 folders per creative index.
+                </p>
+              </button>
+              <button
+                type="button"
+                disabled
+                className="rounded-lg border border-dashed p-4 text-left opacity-60 cursor-not-allowed"
+              >
+                <p className="font-medium">Video Ads</p>
+                <p className="text-sm text-muted-foreground mt-1">Coming soon</p>
+              </button>
+            </div>
+            <Button onClick={w.nextStep} disabled={w.mediaType !== 'IMAGE'}>
+              Next
+            </Button>
+          </CardContent>
+        </Card>
+      )}
+
+      {w.step === 2 && (
+        <Card>
+          <CardHeader><CardTitle>Step 2: Meta Account</CardTitle></CardHeader>
           <CardContent className="space-y-4">
             <div>
               <Label>Job Name</Label>
@@ -154,45 +325,102 @@ export default function UploadJobPage() {
               <select
                 className="w-full h-10 border rounded-md px-3"
                 value={w.metaAccountId}
-                onChange={(e) => w.setField('metaAccountId', e.target.value)}
+                onChange={(e) => {
+                  w.setField('metaAccountId', e.target.value);
+                  w.setField('campaignId', '');
+                  w.setField('adSetId', '');
+                }}
               >
                 <option value="">Select account</option>
                 {accounts?.map((a) => (
-                  <option key={a.id} value={a.id}>{a.accountName ?? a.id}</option>
+                  <option key={a.id} value={a.id}>
+                    {a.accountName ?? a.metaAccountId} (act_{a.metaAccountId})
+                  </option>
                 ))}
               </select>
             </div>
-            <Button onClick={w.nextStep} disabled={!w.metaAccountId}>Next</Button>
+            {metaStatus && !metaStatus.instagram.ready && (
+              <div className="rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
+                <p className="font-medium text-amber-700">Instagram account required</p>
+                <p className="text-muted-foreground mt-1">
+                  {metaStatus.instagram.message ??
+                    'Link an Instagram Business account to your Facebook Page, or set META_INSTAGRAM_USER_ID in apps/api/.env'}
+                </p>
+              </div>
+            )}
+            {metaStatus?.instagram.ready && (
+              <p className="text-sm text-green-600">
+                Instagram ready
+                {metaStatus.instagram.instagramUsername
+                  ? `: @${metaStatus.instagram.instagramUsername}`
+                  : metaStatus.instagram.instagramUserId
+                    ? ` (ID: ${metaStatus.instagram.instagramUserId})`
+                    : ''}
+              </p>
+            )}
+            <div className="flex gap-2">
+              <Button variant="outline" onClick={w.prevStep}>Back</Button>
+              <Button
+                onClick={w.nextStep}
+                disabled={!w.metaAccountId || (metaStatus != null && !metaStatus.instagram.ready)}
+              >
+                Next
+              </Button>
+            </div>
           </CardContent>
         </Card>
       )}
 
-      {w.step === 2 && (
+      {w.step === 3 && (
         <Card>
-          <CardHeader><CardTitle>Step 2: Campaign</CardTitle></CardHeader>
+          <CardHeader><CardTitle>Step 3: Campaign</CardTitle></CardHeader>
           <CardContent className="space-y-4">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={syncCampaigns.isPending}
-              onClick={() => syncCampaigns.mutate()}
-            >
-              {syncCampaigns.isPending ? 'Syncing...' : 'Sync campaigns from Meta'}
-            </Button>
-            <div>
-              <Label>Campaign</Label>
-              <select
-                className="w-full h-10 border rounded-md px-3"
-                value={w.campaignId}
-                onChange={(e) => w.setField('campaignId', e.target.value)}
-              >
-                <option value="">Select campaign</option>
-                {campaigns?.map((c) => (
-                  <option key={c.id} value={c.id}>{c.name}</option>
-                ))}
-              </select>
-            </div>
+            {!w.metaAccountId ? (
+              <p className="text-sm text-destructive">No ad account selected. Go back to Step 2.</p>
+            ) : (
+              <>
+                <p className="text-sm text-muted-foreground">
+                  Ad account: <strong>{selectedAccount?.accountName ?? w.metaAccountId}</strong>
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={syncCampaigns.isPending}
+                  onClick={() => syncCampaigns.mutate()}
+                >
+                  {syncCampaigns.isPending ? 'Syncing from Meta...' : 'Sync campaigns from Meta'}
+                </Button>
+                {(syncCampaigns.isPending || campaignsLoading) && (
+                  <p className="text-sm text-muted-foreground">Loading campaigns...</p>
+                )}
+                {syncError && <p className="text-sm text-destructive">{syncError}</p>}
+                <div>
+                  <Label>Campaign</Label>
+                  <select
+                    className="w-full h-10 border rounded-md px-3"
+                    value={w.campaignId}
+                    onChange={(e) => {
+                      w.setField('campaignId', e.target.value);
+                      w.setField('adSetId', '');
+                    }}
+                  >
+                    <option value="">Select campaign</option>
+                    {campaigns?.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                        {c.objective ? ` (${c.objective})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {campaignsFetched && !campaigns?.length && !syncCampaigns.isPending && (
+                  <p className="text-sm text-amber-700">
+                    No campaigns found for this ad account. Click sync above, or create a campaign in Meta Ads Manager first.
+                  </p>
+                )}
+              </>
+            )}
             <div className="flex gap-2">
               <Button variant="outline" onClick={w.prevStep}>Back</Button>
               <Button onClick={w.nextStep} disabled={!w.campaignId}>Next</Button>
@@ -201,9 +429,9 @@ export default function UploadJobPage() {
         </Card>
       )}
 
-      {w.step === 3 && (
+      {w.step === 4 && (
         <Card>
-          <CardHeader><CardTitle>Step 3: Ad Set</CardTitle></CardHeader>
+          <CardHeader><CardTitle>Step 4: Ad Set</CardTitle></CardHeader>
           <CardContent className="space-y-4">
             <Button
               type="button"
@@ -223,13 +451,27 @@ export default function UploadJobPage() {
               >
                 <option value="">Select ad set</option>
                 {adSets?.map((a) => (
-                  <option key={a.id} value={a.id}>{a.name}</option>
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                    {a.optimizationGoal ? ` — ${a.optimizationGoal}` : ''}
+                  </option>
                 ))}
               </select>
             </div>
+            {localObjectiveMismatch && (
+              <div className="rounded-md border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive">
+                This campaign uses Messenger optimization and cannot be used with website traffic ads.
+                Select a Traffic, Sales, Awareness, or Engagement campaign/ad set instead.
+              </div>
+            )}
+            {selectedAdSet?.optimizationGoal === 'REPLIES' && (
+              <p className="text-sm text-amber-700">
+                Ad set optimization is REPLIES — compatible only with Messenger ads, not website links.
+              </p>
+            )}
             <div className="flex gap-2">
               <Button variant="outline" onClick={w.prevStep}>Back</Button>
-              <Button onClick={w.nextStep} disabled={!w.adSetId}>
+              <Button onClick={w.nextStep} disabled={!w.adSetId || Boolean(localObjectiveMismatch)}>
                 Next
               </Button>
             </div>
@@ -237,9 +479,9 @@ export default function UploadJobPage() {
         </Card>
       )}
 
-      {w.step === 4 && (
+      {w.step === 5 && (
         <Card>
-          <CardHeader><CardTitle>Step 4: Ad Content</CardTitle></CardHeader>
+          <CardHeader><CardTitle>Step 5: Ad Content</CardTitle></CardHeader>
           <CardContent className="space-y-4">
             <div>
               <Label>Primary Text</Label>
@@ -284,11 +526,16 @@ export default function UploadJobPage() {
                 <option value="PUBLISH">Publish</option>
               </select>
             </div>
+            {objectiveCheck && !objectiveCheck.compatible && (
+              <div className="rounded-md border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive">
+                {objectiveCheck.message}
+              </div>
+            )}
             {formError && <p className="text-sm text-destructive">{formError}</p>}
             <div className="flex gap-2">
               <Button variant="outline" onClick={w.prevStep}>Back</Button>
               <Button
-                disabled={createJob.isPending}
+                disabled={createJob.isPending || objectiveCheck?.compatible === false}
                 onClick={() => {
                   const parsed = adContentSchema.safeParse({
                     primaryText: w.primaryText,
@@ -303,6 +550,20 @@ export default function UploadJobPage() {
                   }
                   const destinationUrl = normalizeUrl(parsed.data.destinationUrl);
                   w.setField('destinationUrl', destinationUrl);
+
+                  const localCheck = validateWebsiteTrafficAdCompatibility(
+                    {
+                      campaignObjective: selectedCampaign?.objective,
+                      optimizationGoal: selectedAdSet?.optimizationGoal,
+                      destinationType: selectedAdSet?.destinationType,
+                    },
+                    { cta: parsed.data.cta, destinationUrl },
+                  );
+                  if (!localCheck.compatible) {
+                    setFormError(localCheck.message ?? 'Campaign objective mismatch');
+                    return;
+                  }
+
                   createJob.mutate({
                     ...parsed.data,
                     destinationUrl,
@@ -317,12 +578,22 @@ export default function UploadJobPage() {
         </Card>
       )}
 
-      {w.step === 5 && (
+      {w.step === 6 && (
         <Card>
-          <CardHeader><CardTitle>Step 5: Upload Creative Folder</CardTitle></CardHeader>
+          <CardHeader><CardTitle>Step 6: Upload Creative Folder</CardTitle></CardHeader>
           <CardContent className="space-y-4">
             <p className="text-sm text-muted-foreground">
-              Required structure: {REQUIRED_FOLDERS.join(', ')} with matching indexes (001.jpg, 002.jpg...)
+              Select your <strong>main folder</strong> (e.g. Casuals). Inside it, include three subfolders that
+              define placement type — any image size is accepted:
+            </p>
+            <ul className="text-sm text-muted-foreground list-disc pl-5 space-y-1">
+              <li><code className="text-xs">1080X1080</code> — Square creative</li>
+              <li><code className="text-xs">1080X1920</code> — Story / Reel creative</li>
+              <li><code className="text-xs">1200X628</code> — Landscape creative</li>
+            </ul>
+            <p className="text-sm text-muted-foreground">
+              Matching indexes across all three folders: <code className="text-xs">001.jpg</code>,{' '}
+              <code className="text-xs">002.jpg</code>… (case-insensitive folder names like 1080x1080 work).
             </p>
             <input
               type="file"
@@ -332,26 +603,42 @@ export default function UploadJobPage() {
               onChange={(e) => setFiles(e.target.files)}
             />
             {files && <p className="text-sm">{files.length} files selected</p>}
+            {formError && <p className="text-sm text-destructive">{formError}</p>}
             <div className="flex gap-2">
               <Button variant="outline" onClick={w.prevStep}>Back</Button>
               <Button onClick={() => validate.mutate()} disabled={!files?.length || validate.isPending}>
-                Validate
+                {validate.isPending ? 'Validating...' : 'Validate'}
               </Button>
             </div>
           </CardContent>
         </Card>
       )}
 
-      {w.step === 6 && report && (
+      {w.step === 7 && report && (
         <Card>
           <CardHeader>
-            <CardTitle>Step 6: Validation Report</CardTitle>
+            <CardTitle>Step 7: Validation Report</CardTitle>
           </CardHeader>
           <CardContent className="space-y-2 max-h-96 overflow-auto">
             <p className={report.valid ? 'text-green-600 font-medium' : 'text-destructive font-medium'}>
               {report.valid ? 'All creatives valid' : 'Validation failed — fix issues before launch'}
             </p>
+            {report.objectiveMessage && (
+              <p className="text-sm text-destructive font-medium">{report.objectiveMessage}</p>
+            )}
             <p className="text-sm">Total: {report.totalCreatives} | Valid: {report.validCount} | Invalid: {report.invalidCount}</p>
+            {report.issues.length > 0 && (
+              <div className="text-sm space-y-1 border rounded-md p-3 bg-muted/30">
+                {report.issues.slice(0, 20).map((issue, i) => (
+                  <p key={`${issue.code}-${issue.creativeIndex}-${i}`} className="text-destructive">
+                    {issue.message}
+                  </p>
+                ))}
+                {report.issues.length > 20 && (
+                  <p className="text-xs text-muted-foreground">...and {report.issues.length - 20} more issues</p>
+                )}
+              </div>
+            )}
             {report.creatives.slice(0, 100).map((c) => (
               <div key={c.index} className="text-sm border-b py-1">
                 {c.valid ? '✓' : '✗'} Creative {c.index}
@@ -367,11 +654,12 @@ export default function UploadJobPage() {
         </Card>
       )}
 
-      {w.step === 7 && (
+      {w.step === 8 && (
         <Card>
-          <CardHeader><CardTitle>Step 7: Launch Upload</CardTitle></CardHeader>
+          <CardHeader><CardTitle>Step 8: Launch Upload</CardTitle></CardHeader>
           <CardContent className="space-y-4">
             <p>Ready to process {report?.totalCreatives ?? 0} creatives.</p>
+            {formError && <p className="text-sm text-destructive">{formError}</p>}
             <Button onClick={() => launch.mutate()} disabled={launch.isPending || !report?.valid}>
               {launch.isPending ? 'Launching...' : 'Launch Bulk Upload'}
             </Button>

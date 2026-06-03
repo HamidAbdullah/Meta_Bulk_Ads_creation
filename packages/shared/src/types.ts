@@ -15,6 +15,12 @@ export interface CreativeGroupDefinition {
   assets: Partial<Record<CreativeFolderKey, CreativeAssetRef>>;
 }
 
+export interface UnreadableAssetRef {
+  index: string;
+  folder: CreativeFolderKey;
+  filename: string;
+}
+
 export interface ValidationIssue {
   creativeIndex: string;
   code: string;
@@ -29,13 +35,15 @@ export interface ValidationReport {
   invalidCount: number;
   issues: ValidationIssue[];
   creatives: CreativeValidationItem[];
+  objectiveCompatible?: boolean;
+  objectiveMessage?: string;
 }
 
 export interface CreativeValidationItem {
   index: string;
   valid: boolean;
   issues: string[];
-  assets: Partial<Record<CreativeFolderKey, { filename: string; width?: number; height?: number }>>;
+  assets: Partial<Record<CreativeFolderKey, { filename: string }>>;
 }
 
 export interface AdContentInput {

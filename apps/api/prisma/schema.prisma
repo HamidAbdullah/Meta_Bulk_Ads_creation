@@ -30,6 +30,11 @@ enum PublishStatus {
   PUBLISH
 }
 
+enum MediaType {
+  IMAGE
+  VIDEO
+}
+
 enum AssetType {
   SQUARE
   STORY
@@ -167,6 +172,7 @@ model Campaign {
   metaCampaignId String   @map("meta_campaign_id")
   name          String
   status        String?
+  objective     String?
   adSets        AdSet[]
   uploadJobs    UploadJob[]
   syncedAt      DateTime? @map("synced_at")
@@ -181,9 +187,11 @@ model AdSet {
   campaignId   String   @map("campaign_id")
   campaign     Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
   metaAdSetId  String   @map("meta_ad_set_id")
-  name         String
-  status       String?
-  uploadJobs   UploadJob[]
+  name              String
+  status            String?
+  optimizationGoal  String?  @map("optimization_goal")
+  destinationType   String?  @map("destination_type")
+  uploadJobs        UploadJob[]
   syncedAt     DateTime? @map("synced_at")
   createdAt    DateTime @default(now()) @map("created_at")
 
@@ -202,6 +210,7 @@ model UploadJob {
   adSetId         String        @map("ad_set_id")
   adSet           AdSet         @relation(fields: [adSetId], references: [id])
   name            String
+  mediaType       MediaType     @default(IMAGE) @map("media_type")
   status          JobStatus     @default(PENDING)
   publishStatus   PublishStatus @default(DRAFT) @map("publish_status")
   primaryText     String        @map("primary_text")

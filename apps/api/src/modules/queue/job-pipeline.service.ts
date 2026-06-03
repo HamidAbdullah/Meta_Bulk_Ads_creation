@@ -7,7 +7,6 @@ import { MetaApiService } from '../meta/meta-api.service';
 import { MetaService } from '../meta/meta.service';
 import { JobProgressGateway } from '../websocket/job-progress.gateway';
 import { toJobProgress } from '../jobs/job-progress.util';
-import { isMockMeta } from '../../config/local.config';
 
 @Injectable()
 export class JobPipelineService {
@@ -85,12 +84,13 @@ export class JobPipelineService {
     }
 
     const accessToken = await this.metaService.getAccessToken(uploadJob.metaAccountId);
-    const pageId = this.config.get('META_PAGE_ID') ?? (isMockMeta() ? 'mock-page-id' : undefined);
-    if (!pageId) throw new Error('META_PAGE_ID is required');
+    const pageId = this.metaService.getPageId();
+    const instagramUserId = await this.metaService.resolveInstagramUserId(accessToken);
 
     const result = await this.metaApi.createAdCreative(accessToken, uploadJob.metaAccount.metaAccountId, {
       name: `${uploadJob.name} - Creative ${group.index}`,
       pageId,
+      instagramUserId,
       link: uploadJob.destinationUrl,
       message: uploadJob.primaryText,
       headline: uploadJob.headline,

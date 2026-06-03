@@ -89,11 +89,24 @@ export class MetaService {
     return { connected: saved.length, accounts: saved };
   }
 
-  getConnectionMode(): { mockMeta: boolean; oauthAvailable: boolean } {
+  getConnectionMode(): {
+    mockMeta: boolean;
+    oauthAvailable: boolean;
+    systemTokenMode: boolean;
+  } {
     return {
       mockMeta: isMockMeta(),
       oauthAvailable: Boolean(this.config.get('META_APP_ID') && this.config.get('META_APP_SECRET')),
+      systemTokenMode: this.isSystemTokenMode(),
     };
+  }
+
+  getSystemAccessToken(): string | undefined {
+    return this.config.get('META_SYSTEM_USER_ACCESS_TOKEN')?.trim() || undefined;
+  }
+
+  isSystemTokenMode(): boolean {
+    return Boolean(this.getSystemAccessToken());
   }
 
   async handleOAuthCallback(code: string, state: string, userId: string) {
@@ -145,7 +158,11 @@ export class MetaService {
   }
 
   async listAccounts(userId: string) {
-    return this.prisma.metaAccount.findMany({
+    if (this.isSystemTokenMode()) {
+      return this.syncSystemMetaAccounts(userId);
+    }
+
+    const all = await this.prisma.metaAccount.findMany({
       where: { userId, isActive: true },
       select: {
         id: true,
@@ -154,14 +171,62 @@ export class MetaService {
         tokenExpiresAt: true,
         createdAt: true,
       },
+      orderBy: { updatedAt: 'desc' },
     });
+
+    const seen = new Set<string>();
+    return all.filter((account) => {
+      if (seen.has(account.metaAccountId)) return false;
+      seen.add(account.metaAccountId);
+      return true;
+    });
+  }
+
+  /** Import every ad account the system user token can access (shown in UI dropdown). */
+  async syncSystemMetaAccounts(userId: string) {
+    const systemToken = this.getSystemAccessToken();
+    if (!systemToken) return [];
+
+    const remoteAccounts = await this.metaApi.getAdAccounts(systemToken);
+    const results = [];
+
+    for (const remote of remoteAccounts) {
+      const metaAccountId = remote.id.replace(/^act_/, '');
+      const record = await this.prisma.metaAccount.upsert({
+        where: { userId_metaAccountId: { userId, metaAccountId } },
+        update: {
+          accessToken: systemToken,
+          tokenExpiresAt: null,
+          accountName: remote.name,
+          isActive: true,
+        },
+        create: {
+          userId,
+          metaUserId: 'system',
+          metaAccountId,
+          accountName: remote.name,
+          accessToken: systemToken,
+          tokenExpiresAt: null,
+        },
+        select: {
+          id: true,
+          metaAccountId: true,
+          accountName: true,
+          tokenExpiresAt: true,
+          createdAt: true,
+        },
+      });
+      results.push(record);
+    }
+
+    return results.sort((a, b) => (a.accountName ?? '').localeCompare(b.accountName ?? ''));
   }
 
   async listCampaigns(userId: string, metaAccountDbId: string) {
     await this.getAccountForUser(userId, metaAccountDbId);
     return this.prisma.campaign.findMany({
       where: { metaAccountId: metaAccountDbId },
-      select: { id: true, name: true, metaCampaignId: true, status: true },
+      select: { id: true, name: true, metaCampaignId: true, status: true, objective: true },
       orderBy: { name: 'asc' },
     });
   }
@@ -176,14 +241,22 @@ export class MetaService {
     }
     return this.prisma.adSet.findMany({
       where: { campaignId: campaignDbId },
-      select: { id: true, name: true, metaAdSetId: true, status: true },
+      select: {
+        id: true,
+        name: true,
+        metaAdSetId: true,
+        status: true,
+        optimizationGoal: true,
+        destinationType: true,
+      },
       orderBy: { name: 'asc' },
     });
   }
 
   async syncCampaigns(userId: string, metaAccountId: string) {
     const account = await this.getAccountForUser(userId, metaAccountId);
-    const campaigns = await this.metaApi.getCampaigns(account.accessToken, account.metaAccountId);
+    const accessToken = await this.getAccessToken(account.id);
+    const campaigns = await this.metaApi.getCampaigns(accessToken, account.metaAccountId);
 
     const results = [];
     for (const c of campaigns) {
@@ -194,12 +267,13 @@ export class MetaService {
             metaCampaignId: c.id,
           },
         },
-        update: { name: c.name, status: c.status, syncedAt: new Date() },
+        update: { name: c.name, status: c.status, objective: c.objective ?? null, syncedAt: new Date() },
         create: {
           metaAccountId: account.id,
           metaCampaignId: c.id,
           name: c.name,
           status: c.status,
+          objective: c.objective ?? null,
           syncedAt: new Date(),
         },
       });
@@ -217,21 +291,27 @@ export class MetaService {
       throw new NotFoundException('Campaign not found');
     }
 
-    const adSets = await this.metaApi.getAdSets(
-      campaign.metaAccount.accessToken,
-      campaign.metaCampaignId,
-    );
+    const accessToken = await this.getAccessToken(campaign.metaAccount.id);
+    const adSets = await this.metaApi.getAdSets(accessToken, campaign.metaCampaignId);
 
     const results = [];
     for (const a of adSets) {
       const record = await this.prisma.adSet.upsert({
         where: { campaignId_metaAdSetId: { campaignId: campaign.id, metaAdSetId: a.id } },
-        update: { name: a.name, status: a.status, syncedAt: new Date() },
+        update: {
+          name: a.name,
+          status: a.status,
+          optimizationGoal: a.optimization_goal ?? null,
+          destinationType: a.destination_type ?? null,
+          syncedAt: new Date(),
+        },
         create: {
           campaignId: campaign.id,
           metaAdSetId: a.id,
           name: a.name,
           status: a.status,
+          optimizationGoal: a.optimization_goal ?? null,
+          destinationType: a.destination_type ?? null,
           syncedAt: new Date(),
         },
       });
@@ -241,6 +321,9 @@ export class MetaService {
   }
 
   async getAccessToken(metaAccountDbId: string): Promise<string> {
+    const systemToken = this.getSystemAccessToken();
+    if (systemToken) return systemToken;
+
     const account = await this.prisma.metaAccount.findUnique({ where: { id: metaAccountDbId } });
     if (!account) throw new NotFoundException('Meta account not found');
     if (account.tokenExpiresAt && account.tokenExpiresAt < new Date()) {
@@ -249,7 +332,102 @@ export class MetaService {
     return account.accessToken;
   }
 
+  getPageId(): string {
+    const pageId = this.config.get('META_PAGE_ID') ?? (isMockMeta() ? 'mock-page-id' : undefined);
+    if (!pageId) {
+      throw new BadRequestException('META_PAGE_ID is required in apps/api/.env');
+    }
+    return pageId;
+  }
+
+  async resolveInstagramUserId(accessToken: string): Promise<string> {
+    const configured = this.config.get('META_INSTAGRAM_USER_ID')?.trim();
+    if (configured) return configured;
+
+    if (isMockMeta()) return 'mock-instagram-user-id';
+
+    const pageId = this.getPageId();
+    const ig = await this.metaApi.getInstagramBusinessAccount(accessToken, pageId);
+    if (!ig?.id) {
+      throw new BadRequestException(
+        'Instagram account is not linked to your Facebook Page. Link Instagram in Meta Business Settings or set META_INSTAGRAM_USER_ID in apps/api/.env',
+      );
+    }
+    return ig.id;
+  }
+
+  async getInstagramStatus(accessToken?: string) {
+    const pageId = this.config.get('META_PAGE_ID');
+    const configured = Boolean(this.config.get('META_INSTAGRAM_USER_ID')?.trim());
+    if (configured) {
+      return {
+        pageId,
+        instagramUserId: this.config.get('META_INSTAGRAM_USER_ID'),
+        source: 'env' as const,
+        ready: true,
+      };
+    }
+    if (!accessToken || !pageId || isMockMeta()) {
+      return {
+        pageId,
+        instagramUserId: isMockMeta() ? 'mock-instagram-user-id' : null,
+        source: 'mock' as const,
+        ready: isMockMeta(),
+      };
+    }
+    const ig = await this.metaApi.getInstagramBusinessAccount(accessToken, pageId);
+    if (ig?.id) {
+      return {
+        pageId,
+        instagramUserId: ig.id,
+        instagramUsername: ig.username,
+        source: 'page' as const,
+        ready: true,
+      };
+    }
+    return {
+      pageId,
+      instagramUserId: null,
+      source: 'page' as const,
+      ready: false,
+      message:
+        'Instagram account not found for this Page. Link Instagram in Meta Business Settings or set META_INSTAGRAM_USER_ID in apps/api/.env',
+    };
+  }
+
+  private async ensureSystemMetaAccount(userId: string) {
+    await this.syncSystemMetaAccounts(userId);
+    const metaAccountId = await this.resolveSystemAdAccountId(this.getSystemAccessToken()!);
+    const account = await this.prisma.metaAccount.findFirst({
+      where: { userId, metaAccountId, isActive: true },
+    });
+    if (!account) {
+      throw new BadRequestException(
+        `Configured ad account ${metaAccountId} is not accessible with META_SYSTEM_USER_ACCESS_TOKEN`,
+      );
+    }
+  }
+
+  private async resolveSystemAdAccountId(systemToken: string): Promise<string> {
+    const configured = this.config.get('META_AD_ACCOUNT_ID')?.trim()?.replace(/^act_/, '');
+    if (configured) return configured;
+
+    const accounts = await this.metaApi.getAdAccounts(systemToken);
+    if (accounts.length === 1) {
+      return accounts[0].id.replace(/^act_/, '');
+    }
+    if (accounts.length > 1) {
+      throw new BadRequestException(
+        `Token has access to ${accounts.length} ad accounts. Set META_AD_ACCOUNT_ID in .env to the one you want to use.`,
+      );
+    }
+    throw new BadRequestException('No ad accounts found for META_SYSTEM_USER_ACCESS_TOKEN');
+  }
+
   private async getAccountForUser(userId: string, id: string) {
+    if (this.isSystemTokenMode()) {
+      await this.ensureSystemMetaAccount(userId);
+    }
     const account = await this.prisma.metaAccount.findFirst({
       where: { id, userId, isActive: true },
     });

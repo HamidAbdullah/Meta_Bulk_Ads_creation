@@ -1,23 +1,54 @@
 import { Body, Controller, Get, Post, Query, Param } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { MetaService } from './meta.service';
+import { MetaObjectiveService } from './meta-objective.service';
 import { CurrentUser, AuthUser } from '../../common/decorators/current-user.decorator';
 import { RequirePermissions } from '../../common/decorators/permissions.decorator';
 import { PERMISSIONS } from '@bulk-ads/shared';
 import { Public } from '../../common/decorators/public.decorator';
 import { ConnectTokenDto } from './dto/connect-token.dto';
+import { ObjectiveCompatibilityQueryDto } from './dto/objective-compatibility-query.dto';
 
 @ApiTags('Meta')
 @ApiBearerAuth()
 @Controller('meta')
 export class MetaController {
-  constructor(private metaService: MetaService) {}
+  constructor(
+    private metaService: MetaService,
+    private metaObjectiveService: MetaObjectiveService,
+  ) {}
 
   @Get('status')
   @RequirePermissions(PERMISSIONS.META_CONNECT)
-  @ApiOperation({ summary: 'Meta connection mode (mock vs real)' })
-  status() {
-    return this.metaService.getConnectionMode();
+  @ApiOperation({ summary: 'Meta connection mode and Instagram readiness' })
+  async status(@CurrentUser() user: AuthUser) {
+    const mode = this.metaService.getConnectionMode();
+    const accounts = await this.metaService.listAccounts(user.id);
+    let accessToken: string | undefined;
+    if (mode.systemTokenMode) {
+      accessToken = this.metaService.getSystemAccessToken();
+    } else if (accounts[0]) {
+      try {
+        accessToken = await this.metaService.getAccessToken(accounts[0].id);
+      } catch {
+        accessToken = undefined;
+      }
+    }
+    const instagram = await this.metaService.getInstagramStatus(accessToken);
+    return { ...mode, instagram, accountsConnected: accounts.length };
+  }
+
+  @Get('objective-compatibility')
+  @RequirePermissions(PERMISSIONS.META_CONNECT)
+  @ApiOperation({ summary: 'Validate campaign/ad set vs website traffic creative' })
+  objectiveCompatibility(@CurrentUser() user: AuthUser, @Query() query: ObjectiveCompatibilityQueryDto) {
+    return this.metaObjectiveService.validateCompatibility(
+      user.id,
+      query.campaignId,
+      query.adSetId,
+      query.cta,
+      query.destinationUrl,
+    );
   }
 
   @Post('connect-token')

@@ -49,6 +49,15 @@ export default function JobDetailPage({ params }: { params: Promise<{ id: string
     status: job?.status,
   };
 
+  const status = job?.status ?? p.status;
+  const canCancel =
+    status !== 'COMPLETED' && status !== 'CANCELLED' && status !== 'FAILED' && status !== 'PARTIALLY_FAILED';
+  const canRetry =
+    (status === 'FAILED' ||
+      status === 'PARTIALLY_FAILED' ||
+      ((job?.failedAds ?? 0) > 0 && status !== 'CANCELLED' && status !== 'COMPLETED')) &&
+    (job?.failedAds ?? 0) > 0;
+
   return (
     <div className="space-y-6 max-w-3xl">
       <h1 className="text-3xl font-bold">{job?.name ?? 'Job'}</h1>
@@ -66,13 +75,27 @@ export default function JobDetailPage({ params }: { params: Promise<{ id: string
             {p.uploadSpeed != null && <div>Speed: {p.uploadSpeed.toFixed(2)} ads/sec</div>}
             {p.etaSeconds != null && <div>ETA: {Math.round(p.etaSeconds / 60)} min</div>}
           </div>
-          <div className="flex gap-2">
-            <Button variant="destructive" onClick={() => cancel.mutate()} disabled={cancel.isPending}>
+          <div className="flex gap-2 flex-wrap items-center">
+            <Button
+              variant="destructive"
+              onClick={() => cancel.mutate()}
+              disabled={!canCancel || cancel.isPending}
+            >
               Cancel
             </Button>
-            <Button variant="outline" onClick={() => retry.mutate()} disabled={retry.isPending}>
+            <Button
+              variant="outline"
+              onClick={() => retry.mutate()}
+              disabled={!canRetry || retry.isPending}
+            >
               Retry Failures
             </Button>
+            {cancel.isError && (
+              <p className="text-sm text-destructive w-full">{(cancel.error as Error).message}</p>
+            )}
+            {retry.isError && (
+              <p className="text-sm text-destructive w-full">{(retry.error as Error).message}</p>
+            )}
           </div>
         </CardContent>
       </Card>

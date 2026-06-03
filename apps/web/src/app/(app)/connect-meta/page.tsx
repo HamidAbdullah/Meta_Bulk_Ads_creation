@@ -19,12 +19,22 @@ export default function ConnectMetaPage() {
 
   const { data: status } = useQuery({
     queryKey: ['meta-status'],
-    queryFn: () => api.get<{ mockMeta: boolean; oauthAvailable: boolean }>('/meta/status', authToken),
+    queryFn: () =>
+      api.get<{
+        mockMeta: boolean;
+        oauthAvailable: boolean;
+        systemTokenMode: boolean;
+        instagram?: { ready: boolean; instagramUserId: string | null };
+      }>('/meta/status', authToken),
+    retry: 2,
+    retryDelay: 1500,
   });
 
-  const { data: accounts } = useQuery({
+  const { data: accounts, isError: accountsError, refetch: refetchAccounts } = useQuery({
     queryKey: ['meta-accounts'],
     queryFn: () => api.get<{ id: string; accountName: string; metaAccountId: string }[]>('/meta/accounts', authToken),
+    retry: 2,
+    retryDelay: 1500,
   });
 
   const connectOAuth = useMutation({
@@ -77,17 +87,30 @@ export default function ConnectMetaPage() {
     <div className="space-y-6 max-w-2xl">
       <h1 className="text-3xl font-bold">Connect Meta Account</h1>
 
-      {status?.mockMeta ? (
+      {status?.systemTokenMode ? (
+        <div className="rounded-md border border-green-200 bg-green-50 p-4 text-sm text-green-900">
+          <strong>System User token active.</strong> Ad accounts are loaded from Meta for every account this
+          token can access. API calls use{' '}
+          <code className="text-xs">META_SYSTEM_USER_ACCESS_TOKEN</code> from your server{' '}
+          <code className="text-xs">.env</code>.
+          {status.instagram?.ready && (
+            <span className="block mt-1">Instagram ID configured (ID: {status.instagram.instagramUserId}).</span>
+          )}
+        </div>
+      ) : status?.mockMeta ? (
         <div className="rounded-md border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
           <strong>Demo mode active.</strong> Set <code className="text-xs">MOCK_META=false</code> in{' '}
-          <code className="text-xs">apps/api/.env</code> and restart the API to use a real Meta account.
+          <code className="text-xs">.env</code> and restart the API to use a real Meta account.
         </div>
       ) : (
         <div className="rounded-md border border-green-200 bg-green-50 p-4 text-sm text-green-900">
-          <strong>Real Meta API enabled.</strong> Connect with your access token or OAuth below.
+          <strong>Real Meta API enabled.</strong> Connect with your access token, system user token in{' '}
+          <code className="text-xs">.env</code>, or OAuth below.
         </div>
       )}
 
+      {!status?.systemTokenMode && (
+      <>
       <Card>
         <CardHeader>
           <CardTitle>Connect with Access Token (testing)</CardTitle>
@@ -158,8 +181,16 @@ export default function ConnectMetaPage() {
           </Button>
         </CardContent>
       </Card>
+      </>
+      )}
 
       {connectError && <p className="text-sm text-destructive">{connectError}</p>}
+      {accountsError && (
+        <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+          Could not reach the API. If you just saved code, wait for the API to restart in the terminal
+          then <button type="button" className="underline" onClick={() => refetchAccounts()}>retry</button>.
+        </div>
+      )}
       {connectSuccess && <p className="text-sm text-green-700">{connectSuccess}</p>}
 
       <Card>

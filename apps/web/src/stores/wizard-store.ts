@@ -1,7 +1,10 @@
 import { create } from 'zustand';
 
+export type WizardMediaType = 'IMAGE' | 'VIDEO';
+
 export interface WizardState {
   step: number;
+  mediaType: WizardMediaType;
   metaAccountId: string;
   campaignId: string;
   adSetId: string;
@@ -20,8 +23,11 @@ export interface WizardState {
   reset: () => void;
 }
 
+const WIZARD_MAX_STEP = 8;
+
 const initial = {
   step: 1,
+  mediaType: 'IMAGE' as WizardMediaType,
   metaAccountId: '',
   campaignId: '',
   adSetId: '',
@@ -39,7 +45,9 @@ const initial = {
 export const useWizardStore = create<WizardState>((set) => ({
   ...initial,
   setField: (key, value) => set({ [key]: value }),
-  nextStep: () => set((s) => ({ step: Math.min(s.step + 1, 7) })),
+  nextStep: () => set((s) => ({ step: Math.min(s.step + 1, WIZARD_MAX_STEP) })),
   prevStep: () => set((s) => ({ step: Math.max(s.step - 1, 1) })),
   reset: () => set(initial),
 }));
+
+export { WIZARD_MAX_STEP };
