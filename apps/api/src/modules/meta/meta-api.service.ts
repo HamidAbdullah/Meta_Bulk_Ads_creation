@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { createHash } from 'crypto';
 import { withExponentialRetry, isRateLimitError, isNetworkError } from '../../common/utils/retry.util';
 import { isMockMeta } from '../../config/local.config';
+import { CTA_OPTIONS, formatCtaLabel } from '@bulk-ads/shared';
 import {
   buildPlacementCreativePayload,
   validatePlacementCreativePayload,
@@ -281,6 +282,69 @@ export class MetaApiService {
       { fields: 'id,name', limit: '100' },
     );
     return data.data ?? [];
+  }
+
+  async getAccountCtaOptions(
+    accessToken: string,
+    adAccountId: string,
+  ): Promise<{ value: string; label: string; source: 'account' | 'default' }[]> {
+    const defaults = [...CTA_OPTIONS];
+    const found = new Set<string>(defaults);
+
+    if (isMockMeta()) {
+      return defaults.map((value) => ({ value, label: formatCtaLabel(value), source: 'default' as const }));
+    }
+
+    const accountId = adAccountId.startsWith('act_') ? adAccountId : `act_${adAccountId}`;
+    try {
+      const res = await this.graphGet<{
+        data: Array<{ asset_feed_spec?: string | Record<string, unknown>; object_story_spec?: string | Record<string, unknown> }>;
+      }>(accessToken, `${accountId}/adcreatives`, {
+        fields: 'asset_feed_spec,object_story_spec',
+        limit: '100',
+      });
+      for (const row of res.data ?? []) {
+        this.extractCtaTypesFromCreative(row, found);
+      }
+    } catch (err) {
+      this.logger.warn({ err: (err as Error).message }, 'Could not load CTAs from ad account creatives');
+    }
+
+    return Array.from(found)
+      .sort()
+      .map((value) => ({
+        value,
+        label: formatCtaLabel(value),
+        source: (defaults as readonly string[]).includes(value) ? ('default' as const) : ('account' as const),
+      }));
+  }
+
+  private extractCtaTypesFromCreative(
+    row: { asset_feed_spec?: string | Record<string, unknown>; object_story_spec?: string | Record<string, unknown> },
+    found: Set<string>,
+  ) {
+    const specs = [row.asset_feed_spec, row.object_story_spec].filter(Boolean);
+    for (const raw of specs) {
+      let spec: Record<string, unknown>;
+      try {
+        spec = typeof raw === 'string' ? (JSON.parse(raw) as Record<string, unknown>) : (raw as Record<string, unknown>);
+      } catch {
+        continue;
+      }
+      const assetFeed = spec?.asset_feed_spec as Record<string, unknown> | undefined;
+      const linkData = (assetFeed?.link_data ?? spec?.link_data) as Record<string, unknown> | undefined;
+      const cta = linkData?.call_to_action as { type?: string } | undefined;
+      if (cta?.type) found.add(cta.type.toUpperCase());
+
+      const types = (assetFeed?.call_to_action_types ?? spec?.call_to_action_types) as string[] | undefined;
+      if (Array.isArray(types)) {
+        for (const t of types) found.add(String(t).toUpperCase());
+      }
+
+      const videoData = (spec?.video_data ?? assetFeed?.video_data) as Record<string, unknown> | undefined;
+      const videoCta = videoData?.call_to_action as { type?: string } | undefined;
+      if (videoCta?.type) found.add(videoCta.type.toUpperCase());
+    }
   }
 
   async uploadImage(

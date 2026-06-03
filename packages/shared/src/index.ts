@@ -5,3 +5,4 @@ export * from './paths';
 export * from './objective-compatibility';
 export * from './campaign-constants';
 export * from './meta-errors';
+export * from './status-ui';

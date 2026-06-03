@@ -424,6 +424,12 @@ export class MetaService {
     throw new BadRequestException('No ad accounts found for META_SYSTEM_USER_ACCESS_TOKEN');
   }
 
+  async getCtaOptions(userId: string, metaAccountDbId: string) {
+    const account = await this.getAccountForUser(userId, metaAccountDbId);
+    const token = await this.getAccessToken(account.id);
+    return this.metaApi.getAccountCtaOptions(token, account.metaAccountId);
+  }
+
   private async getAccountForUser(userId: string, id: string) {
     if (this.isSystemTokenMode()) {
       await this.ensureSystemMetaAccount(userId);

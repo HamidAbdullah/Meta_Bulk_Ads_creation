@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { api } from '@/lib/api';
@@ -11,6 +11,7 @@ import { useWizardStore, WIZARD_MAX_STEP } from '@/stores/wizard-store';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { CtaPicker } from '@/components/ads/cta-picker';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
 import type { ValidationReport } from '@bulk-ads/shared';
@@ -41,9 +42,17 @@ const adContentSchema = z.object({
 
 export default function UploadJobPage() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const token = useAuthStore((s) => s.accessToken);
   const qc = useQueryClient();
   const w = useWizardStore();
+
+  useEffect(() => {
+    if (searchParams.get('fresh') === '1') {
+      useWizardStore.getState().reset();
+      router.replace('/upload-job');
+    }
+  }, [searchParams, router]);
   const [files, setFiles] = useState<FileList | null>(null);
   const [formError, setFormError] = useState('');
   const [syncError, setSyncError] = useState('');
@@ -500,9 +509,20 @@ export default function UploadJobPage() {
               <Label>Description</Label>
               <Input value={w.description} onChange={(e) => w.setField('description', e.target.value)} />
             </div>
-            <div>
-              <Label>CTA</Label>
-              <Input value={w.cta} onChange={(e) => w.setField('cta', e.target.value)} placeholder="LEARN_MORE" />
+            <div className="space-y-2">
+              <Label>Call to action</Label>
+              <p className="text-xs text-muted-foreground">
+                Loaded from your Meta ad account (recent creatives) plus standard options.
+              </p>
+              {w.metaAccountId ? (
+                <CtaPicker
+                  metaAccountId={w.metaAccountId}
+                  value={w.cta}
+                  onChange={(cta) => w.setField('cta', cta)}
+                />
+              ) : (
+                <p className="text-sm text-amber-600">Go back to Step 2 and select an ad account.</p>
+              )}
             </div>
             <div>
               <Label>Destination URL</Label>

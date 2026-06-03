@@ -104,4 +104,11 @@ export class MetaController {
   syncAdSets(@CurrentUser() user: AuthUser, @Param('campaignId') campaignId: string) {
     return this.metaService.syncAdSets(user.id, campaignId);
   }
+
+  @Get('accounts/:accountId/cta-options')
+  @RequirePermissions(PERMISSIONS.META_CONNECT)
+  @ApiOperation({ summary: 'CTA buttons used on this ad account (from recent creatives + defaults)' })
+  ctaOptions(@CurrentUser() user: AuthUser, @Param('accountId') accountId: string) {
+    return this.metaService.getCtaOptions(user.id, accountId);
+  }
 }

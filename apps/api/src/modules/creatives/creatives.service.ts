@@ -18,7 +18,9 @@ export class CreativesService {
         take: limitNum,
         orderBy: { createdAt: 'desc' },
         include: {
-          uploadJob: { select: { id: true, name: true, status: true } },
+          uploadJob: {
+            select: { id: true, name: true, status: true, cta: true, publishStatus: true },
+          },
           metaCreative: { select: { metaCreativeId: true, status: true, errorMessage: true } },
           metaAd: { select: { status: true, errorMessage: true } },
           assets: { select: { type: true, filename: true, uploadStatus: true } },

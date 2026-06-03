@@ -1,7 +1,9 @@
 'use client';
 
 import { use } from 'react';
+import Link from 'next/link';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { LayoutDashboard, Plus } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useAuthStore } from '@/stores/auth-store';
 import { useJobProgress } from '@/hooks/use-job-progress';
@@ -58,6 +60,12 @@ export default function JobDetailPage({ params }: { params: Promise<{ id: string
       ((job?.failedAds ?? 0) > 0 && status !== 'CANCELLED' && status !== 'COMPLETED')) &&
     (job?.failedAds ?? 0) > 0;
 
+  const isFinished =
+    status === 'COMPLETED' ||
+    status === 'PARTIALLY_FAILED' ||
+    status === 'FAILED' ||
+    status === 'CANCELLED';
+
   return (
     <div className="space-y-6 max-w-3xl">
       <h1 className="text-3xl font-bold">{job?.name ?? 'Job'}</h1>
@@ -75,21 +83,49 @@ export default function JobDetailPage({ params }: { params: Promise<{ id: string
             {p.uploadSpeed != null && <div>Speed: {p.uploadSpeed.toFixed(2)} ads/sec</div>}
             {p.etaSeconds != null && <div>ETA: {Math.round(p.etaSeconds / 60)} min</div>}
           </div>
-          <div className="flex gap-2 flex-wrap items-center">
-            <Button
-              variant="destructive"
-              onClick={() => cancel.mutate()}
-              disabled={!canCancel || cancel.isPending}
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="outline"
-              onClick={() => retry.mutate()}
-              disabled={!canRetry || retry.isPending}
-            >
-              Retry Failures
-            </Button>
+          <div className="flex gap-2 flex-wrap items-center pt-2">
+            {isFinished ? (
+              <>
+                <Button asChild className="bg-[#1877F2] hover:bg-[#166fe0]">
+                  <Link href="/upload-job?fresh=1">
+                    <Plus className="h-4 w-4 mr-2" />
+                    Create new
+                  </Link>
+                </Button>
+                <Button variant="outline" asChild>
+                  <Link href="/dashboard">
+                    <LayoutDashboard className="h-4 w-4 mr-2" />
+                    Go to dashboard
+                  </Link>
+                </Button>
+                {canRetry && (
+                  <Button
+                    variant="outline"
+                    onClick={() => retry.mutate()}
+                    disabled={retry.isPending}
+                  >
+                    Retry failures
+                  </Button>
+                )}
+              </>
+            ) : (
+              <>
+                <Button
+                  variant="destructive"
+                  onClick={() => cancel.mutate()}
+                  disabled={!canCancel || cancel.isPending}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={() => retry.mutate()}
+                  disabled={!canRetry || retry.isPending}
+                >
+                  Retry failures
+                </Button>
+              </>
+            )}
             {cancel.isError && (
               <p className="text-sm text-destructive w-full">{(cancel.error as Error).message}</p>
             )}
