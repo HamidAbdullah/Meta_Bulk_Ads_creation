@@ -3,16 +3,21 @@ import { cn } from './cn';
 
 const variants = {
   primary:
-    'relative overflow-hidden bg-primary text-primary-foreground shadow-lg shadow-primary/25 hover:shadow-primary/40 hover:brightness-110',
-  secondary: 'glass text-foreground hover:bg-secondary',
-  ghost: 'text-muted-foreground hover:text-foreground hover:bg-secondary/80',
-  outline: 'border border-border bg-transparent hover:bg-secondary/60',
+    'relative overflow-hidden bg-primary text-primary-foreground btn-glow hover:brightness-110 active:scale-[0.98]',
+  secondary:
+    'glass text-foreground shadow-sm hover:bg-secondary/80 active:scale-[0.98]',
+  ghost:
+    'text-muted-foreground hover:bg-secondary/60 hover:text-foreground active:scale-[0.98]',
+  outline:
+    'border border-border/80 bg-transparent hover:border-primary/40 hover:bg-primary/5 active:scale-[0.98]',
+  glow:
+    'relative overflow-hidden border border-white/20 bg-white/10 text-white backdrop-blur-sm hover:bg-white/20 active:scale-[0.98]',
 } as const;
 
 const sizes = {
-  sm: 'h-9 px-4 text-sm',
-  md: 'h-11 px-6 text-sm',
-  lg: 'h-12 px-8 text-base',
+  sm: 'h-9 min-h-9 px-4 text-sm',
+  md: 'h-11 min-h-11 px-5 text-sm',
+  lg: 'h-12 min-h-12 px-7 text-base',
 } as const;
 
 type ButtonProps = React.ButtonHTMLAttributes<HTMLButtonElement> & {
@@ -20,6 +25,7 @@ type ButtonProps = React.ButtonHTMLAttributes<HTMLButtonElement> & {
   size?: keyof typeof sizes;
   href?: string;
   external?: boolean;
+  pill?: boolean;
 };
 
 export function Button({
@@ -28,11 +34,15 @@ export function Button({
   size = 'md',
   href,
   external,
+  pill = false,
   children,
   ...props
 }: ButtonProps) {
   const classes = cn(
-    'inline-flex items-center justify-center gap-2 rounded-lg font-medium transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 disabled:pointer-events-none disabled:opacity-50',
+    'inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap font-semibold transition-all duration-200',
+    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+    'disabled:pointer-events-none disabled:opacity-50',
+    pill ? 'rounded-full' : 'rounded-xl',
     variants[variant],
     sizes[size],
     variant === 'primary' && 'group',
@@ -42,9 +52,12 @@ export function Button({
   const content = (
     <>
       {variant === 'primary' ? (
-        <span className="absolute inset-0 -translate-x-full bg-gradient-to-r from-transparent via-white/20 to-transparent transition-transform duration-700 group-hover:translate-x-full" />
+        <span
+          aria-hidden
+          className="pointer-events-none absolute inset-0 -translate-x-full bg-gradient-to-r from-transparent via-white/25 to-transparent transition-transform duration-700 group-hover:translate-x-full"
+        />
       ) : null}
-      <span className="relative">{children}</span>
+      <span className="relative inline-flex items-center justify-center gap-2">{children}</span>
     </>
   );
 
@@ -64,7 +77,7 @@ export function Button({
   }
 
   return (
-    <button className={classes} {...props}>
+    <button type="button" className={classes} {...props}>
       {content}
     </button>
   );

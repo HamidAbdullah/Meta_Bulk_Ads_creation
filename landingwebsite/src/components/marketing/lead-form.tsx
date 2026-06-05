@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/input';
-import { trackLeadEvent } from '@/components/analytics';
+import { trackLeadEvent } from '@/lib/analytics-events';
 import type { LeadType } from '@/lib/leads/types';
 
 type LeadFormProps = {
@@ -101,7 +101,7 @@ export function LeadForm({
         </div>
       ) : null}
 
-      <div className={compact ? 'flex gap-2' : undefined}>
+      <div className={compact ? 'flex flex-col gap-2 sm:flex-row sm:items-stretch' : undefined}>
         {!compact ? <Label htmlFor={`${type}-email`}>Email</Label> : null}
         <Input
           id={`${type}-email`}
@@ -110,11 +110,11 @@ export function LeadForm({
           value={email}
           onChange={(e) => setEmail(e.target.value)}
           placeholder="you@company.com"
-          className={compact ? 'flex-1' : 'mt-1.5'}
+          className={compact ? 'min-h-11 flex-1' : 'mt-1.5'}
         />
         {compact ? (
-          <Button type="submit" disabled={status === 'loading'} size="md">
-            {status === 'loading' ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Subscribe'}
+          <Button type="submit" disabled={status === 'loading'} size="md" pill className="w-full shrink-0 sm:w-auto">
+            {status === 'loading' ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" /> : 'Subscribe'}
           </Button>
         ) : null}
       </div>
@@ -135,10 +135,11 @@ export function LeadForm({
       {!compact ? (
         <>
           {error ? <p className="text-sm text-red-500">{error}</p> : null}
-          <Button type="submit" disabled={status === 'loading'} className="w-full sm:w-auto">
+          <Button type="submit" disabled={status === 'loading'} pill className="w-full sm:w-auto">
             {status === 'loading' ? (
               <>
-                <Loader2 className="h-4 w-4 animate-spin" /> Sending...
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+                Sending...
               </>
             ) : (
               submitLabel ?? labels[type]

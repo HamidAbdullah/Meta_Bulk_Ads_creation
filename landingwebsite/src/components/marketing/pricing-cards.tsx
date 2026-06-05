@@ -42,9 +42,14 @@ export function PricingCards() {
               </li>
             ))}
           </ul>
-          <div className="mt-8">
+          <div className="mt-8 pt-2">
             {plan.id === 'agency' ? (
-              <Button href="/contact?plan=agency" variant={plan.highlighted ? 'primary' : 'secondary'} className="w-full">
+              <Button
+                href="/contact?plan=agency"
+                variant={plan.highlighted ? 'primary' : 'secondary'}
+                pill
+                className="w-full"
+              >
                 {plan.cta}
               </Button>
             ) : (
@@ -52,6 +57,7 @@ export function PricingCards() {
                 href={appLoginUrl('/login')}
                 external
                 variant={plan.highlighted ? 'primary' : 'secondary'}
+                pill
                 className="w-full"
               >
                 {plan.cta}

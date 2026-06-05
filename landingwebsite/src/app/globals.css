@@ -17,23 +17,23 @@
     --accent: 262 80% 96%;
     --accent-foreground: 262 60% 40%;
     --border: 220 14% 90%;
-    --radius: 0.75rem;
+    --radius: 0.875rem;
   }
 
   .dark {
-    --background: 222 47% 4%;
+    --background: 224 45% 3%;
     --foreground: 210 40% 98%;
-    --card: 222 44% 7%;
+    --card: 224 40% 6%;
     --card-foreground: 210 40% 98%;
-    --primary: 214 92% 58%;
+    --primary: 214 95% 58%;
     --primary-foreground: 0 0% 100%;
-    --secondary: 217 33% 12%;
+    --secondary: 224 30% 10%;
     --secondary-foreground: 210 40% 98%;
-    --muted: 217 33% 12%;
-    --muted-foreground: 215 20% 62%;
-    --accent: 262 50% 16%;
-    --accent-foreground: 262 80% 75%;
-    --border: 217 33% 14%;
+    --muted: 224 30% 10%;
+    --muted-foreground: 215 18% 58%;
+    --accent: 262 45% 14%;
+    --accent-foreground: 262 85% 78%;
+    --border: 224 25% 14%;
   }
 
   * {
@@ -51,11 +51,11 @@
 
 @layer utilities {
   .glass {
-    @apply border border-border/60 bg-card/70 backdrop-blur-xl;
+    @apply border border-white/10 bg-white/60 backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.04];
   }
 
   .glass-strong {
-    @apply border border-border/80 bg-card/85 backdrop-blur-2xl;
+    @apply border border-white/15 bg-white/75 backdrop-blur-2xl dark:border-white/10 dark:bg-white/[0.06];
   }
 
   .text-gradient {
@@ -64,15 +64,82 @@
 
   .bg-mesh {
     background-image:
-      radial-gradient(at 20% 30%, hsl(214 92% 52% / 0.18) 0, transparent 50%),
-      radial-gradient(at 80% 10%, hsl(262 80% 60% / 0.14) 0, transparent 45%),
-      radial-gradient(at 60% 80%, hsl(190 90% 50% / 0.1) 0, transparent 40%);
+      radial-gradient(ellipse 80% 50% at 50% -20%, hsl(214 92% 52% / 0.25), transparent),
+      radial-gradient(at 80% 0%, hsl(262 80% 60% / 0.15), transparent 50%),
+      radial-gradient(at 0% 50%, hsl(190 90% 50% / 0.08), transparent 50%);
   }
 
   .dark .bg-mesh {
     background-image:
-      radial-gradient(at 20% 30%, hsl(214 92% 52% / 0.22) 0, transparent 50%),
-      radial-gradient(at 80% 10%, hsl(262 80% 60% / 0.16) 0, transparent 45%),
-      radial-gradient(at 60% 80%, hsl(190 90% 50% / 0.12) 0, transparent 40%);
+      radial-gradient(ellipse 80% 50% at 50% -20%, hsl(214 92% 52% / 0.35), transparent),
+      radial-gradient(at 80% 0%, hsl(262 80% 60% / 0.2), transparent 50%),
+      radial-gradient(at 0% 80%, hsl(190 90% 50% / 0.12), transparent 40%);
   }
+
+  .aurora-orb {
+    @apply pointer-events-none absolute rounded-full blur-3xl;
+    animation: aurora-drift 12s ease-in-out infinite;
+  }
+
+  .section-label {
+    @apply inline-flex items-center gap-2 rounded-full border border-primary/25 bg-primary/10 px-4 py-1.5 text-xs font-semibold uppercase tracking-widest text-primary;
+  }
+
+  .gradient-border {
+    @apply relative rounded-2xl p-[1px];
+    background: linear-gradient(
+      135deg,
+      hsl(var(--primary) / 0.5),
+      hsl(262 80% 60% / 0.3),
+      hsl(190 90% 50% / 0.3)
+    );
+  }
+
+  .gradient-border-inner {
+    @apply h-full w-full rounded-[calc(0.875rem+1px)] bg-card;
+  }
+
+  .btn-glow {
+    box-shadow:
+      0 0 0 1px hsl(var(--primary) / 0.2),
+      0 4px 24px -4px hsl(var(--primary) / 0.45),
+      0 0 48px -12px hsl(var(--primary) / 0.3);
+  }
+
+  .dark .btn-glow {
+    box-shadow:
+      0 0 0 1px hsl(var(--primary) / 0.35),
+      0 4px 32px -4px hsl(var(--primary) / 0.5),
+      0 0 64px -16px hsl(var(--primary) / 0.35);
+  }
+
+  .noise-overlay {
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.04'/%3E%3C/svg%3E");
+  }
+}
+
+@keyframes aurora-drift {
+  0%,
+  100% {
+    transform: translate(0, 0) scale(1);
+  }
+  33% {
+    transform: translate(30px, -20px) scale(1.05);
+  }
+  66% {
+    transform: translate(-20px, 15px) scale(0.95);
+  }
+}
+
+@keyframes marquee {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.animate-marquee {
+  animation: marquee 28s linear infinite;
 }
