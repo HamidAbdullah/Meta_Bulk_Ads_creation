@@ -8,6 +8,7 @@ export type FacebookAuthStep =
   | 'exchange_long_lived_token'
   | 'persist_facebook_account'
   | 'audit_log'
+  | 'sync_user_profile'
   | 'issue_jwt'
   | 'sync_meta_assets';
 

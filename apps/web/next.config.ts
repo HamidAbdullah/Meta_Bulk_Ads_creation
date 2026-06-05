@@ -1,14 +1,37 @@
+import fs from 'fs';
 import path from 'path';
-import { loadEnvConfig } from '@next/env';
 import type { NextConfig } from 'next';
 
+function loadEnvFile(filePath: string): Record<string, string> {
+  const env: Record<string, string> = {};
+  if (!fs.existsSync(filePath)) return env;
+  for (const line of fs.readFileSync(filePath, 'utf8').split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const eq = trimmed.indexOf('=');
+    if (eq === -1) continue;
+    const key = trimmed.slice(0, eq).trim();
+    let val = trimmed.slice(eq + 1).trim();
+    if (
+      (val.startsWith('"') && val.endsWith('"')) ||
+      (val.startsWith("'") && val.endsWith("'"))
+    ) {
+      val = val.slice(1, -1);
+    }
+    env[key] = val;
+  }
+  return env;
+}
+
 const monorepoRoot = path.resolve(__dirname, '../..');
-/** apps/web `.env.local` + monorepo root `.env` */
-loadEnvConfig(path.resolve(__dirname));
-const { combinedEnv } = loadEnvConfig(monorepoRoot);
+const combinedEnv = {
+  ...loadEnvFile(path.join(monorepoRoot, '.env')),
+  ...loadEnvFile(path.resolve(__dirname, '.env.local')),
+  ...process.env,
+};
 
 function env(key: string): string {
-  return combinedEnv[key] ?? process.env[key] ?? '';
+  return combinedEnv[key] ?? '';
 }
 
 const apiOrigin = process.env.API_PROXY_TARGET ?? 'http://localhost:4000';
@@ -16,9 +39,7 @@ const apiOrigin = process.env.API_PROXY_TARGET ?? 'http://localhost:4000';
 const nextConfig: NextConfig = {
   output: 'standalone',
   transpilePackages: ['@bulk-ads/shared'],
-  /** Allow ngrok (and similar) to hit the Next dev server */
   allowedDevOrigins: ['*.ngrok-free.app', '*.ngrok.app', '*.ngrok.io'],
-  /** Ensure NEXT_PUBLIC_* from monorepo root reach the client bundle */
   env: {
     NEXT_PUBLIC_FIREBASE_API_KEY: env('NEXT_PUBLIC_FIREBASE_API_KEY'),
     NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: env('NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN'),

@@ -54,7 +54,7 @@ export function MetaAccountSwitcher({ className }: { className?: string }) {
     <div className={cn('flex items-center gap-2', className)}>
       {status?.needsReconnect && (
         <a
-          href="/connect-meta"
+          href="/meta-assets"
           className="flex items-center gap-1 text-xs text-amber-600 dark:text-amber-400 hover:underline"
           title="Reconnect Facebook"
         >

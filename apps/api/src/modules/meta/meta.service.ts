@@ -7,7 +7,7 @@ import { MetaAssetSyncService } from './meta-asset-sync.service';
 import { AuditService } from '../audit/audit.service';
 import { ConnectTokenDto } from './dto/connect-token.dto';
 import { TokenEncryptionService } from '../../common/services/token-encryption.service';
-import { isMockMeta } from '../../config/local.config';
+import { isMockMeta, isSystemTokenModeAllowed } from '../../config/local.config';
 import { MetaAppCredentialsService } from './meta-app-credentials.service';
 
 @Injectable()
@@ -127,7 +127,7 @@ export class MetaService {
 
   async listFacebookAccounts(userId: string) {
     return this.prisma.facebookAccount.findMany({
-      where: { userId },
+      where: { userId, tokenStatus: { not: FacebookTokenStatus.REVOKED } },
       select: {
         id: true,
         facebookUserId: true,
@@ -176,6 +176,78 @@ export class MetaService {
     return this.getConnectionOverview(userId);
   }
 
+  async disconnectFacebookAccount(userId: string, facebookAccountDbId: string) {
+    const account = await this.prisma.facebookAccount.findFirst({
+      where: { id: facebookAccountDbId, userId },
+    });
+    if (!account) {
+      throw new NotFoundException('Facebook connection not found');
+    }
+
+    const linkedMetaIds = await this.prisma.metaAccount.findMany({
+      where: { facebookAccountId: account.id, userId },
+      select: { id: true },
+    });
+    const linkedIds = linkedMetaIds.map((m) => m.id);
+
+    await this.prisma.$transaction(async (tx) => {
+      if (linkedIds.length) {
+        await tx.metaAccount.updateMany({
+          where: { id: { in: linkedIds } },
+          data: { isActive: false },
+        });
+        await tx.user.updateMany({
+          where: { id: userId, selectedMetaAccountId: { in: linkedIds } },
+          data: { selectedMetaAccountId: null },
+        });
+      }
+
+      await tx.facebookAccount.update({
+        where: { id: account.id },
+        data: { tokenStatus: FacebookTokenStatus.REVOKED, isPrimary: false },
+      });
+
+      const nextPrimary = await tx.facebookAccount.findFirst({
+        where: {
+          userId,
+          id: { not: account.id },
+          tokenStatus: FacebookTokenStatus.ACTIVE,
+        },
+        orderBy: { updatedAt: 'desc' },
+      });
+      if (nextPrimary) {
+        await tx.facebookAccount.update({
+          where: { id: nextPrimary.id },
+          data: { isPrimary: true },
+        });
+      }
+    });
+
+    await this.audit.log({
+      userId,
+      action: 'META_DISCONNECT',
+      resource: 'facebook_account',
+      metadata: { facebookAccountId: account.id, facebookUserId: account.facebookUserId },
+    });
+
+    return this.getConnectionOverview(userId);
+  }
+
+  async listBusinesses(userId: string) {
+    const facebook = await this.getPrimaryFacebookAccount(userId);
+    if (!facebook) return [];
+    return this.prisma.metaBusiness.findMany({
+      where: { userId, facebookAccountId: facebook.id },
+      orderBy: { name: 'asc' },
+      select: {
+        id: true,
+        businessId: true,
+        name: true,
+        syncedAt: true,
+      },
+    });
+  }
+
   getConnectionMode(): {
     mockMeta: boolean;
     oauthAvailable: boolean;
@@ -193,21 +265,46 @@ export class MetaService {
   }
 
   isSystemTokenMode(): boolean {
-    return Boolean(this.getSystemAccessToken());
+    return isSystemTokenModeAllowed() && Boolean(this.getSystemAccessToken());
   }
 
   async listAccounts(userId: string) {
-    if (this.isSystemTokenMode()) {
-      return this.syncSystemMetaAccounts(userId);
+    const facebook = await this.getPrimaryFacebookAccount(userId);
+    if (facebook?.tokenStatus === FacebookTokenStatus.ACTIVE) {
+      return this.listAccountsFromDb(userId);
     }
 
+    if (this.isSystemTokenMode()) {
+      try {
+        const synced = await this.syncSystemMetaAccounts(userId);
+        if (synced.length) return synced;
+      } catch (err) {
+        const msg = (err as Error).message;
+        if (!msg.includes('appsecret_proof') && !msg.includes('Invalid Client')) {
+          throw err;
+        }
+      }
+    }
+
+    return this.listAccountsFromDb(userId);
+  }
+
+  private async listAccountsFromDb(userId: string) {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       select: { selectedMetaAccountId: true },
     });
 
+    const primaryFacebook = await this.getPrimaryFacebookAccount(userId);
+
     const all = await this.prisma.metaAccount.findMany({
-      where: { userId, isActive: true },
+      where: {
+        userId,
+        isActive: true,
+        ...(primaryFacebook?.tokenStatus === FacebookTokenStatus.ACTIVE
+          ? { facebookAccountId: primaryFacebook.id }
+          : {}),
+      },
       select: {
         id: true,
         metaAccountId: true,
@@ -331,7 +428,8 @@ export class MetaService {
     const systemToken = this.getSystemAccessToken();
     if (!systemToken) return [];
 
-    const remoteAccounts = await this.metaApi.getAdAccounts(systemToken);
+    const credentials = this.metaAppCredentials.resolveFromEnv();
+    const remoteAccounts = await this.metaApi.getAdAccounts(systemToken, credentials);
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       select: { selectedMetaAccountId: true },
@@ -469,38 +567,47 @@ export class MetaService {
   }
 
   async getAccessToken(metaAccountDbId: string): Promise<string> {
-    const systemToken = this.getSystemAccessToken();
-    if (systemToken) return systemToken;
-
     const account = await this.prisma.metaAccount.findUnique({
       where: { id: metaAccountDbId },
       include: { facebookAccount: true },
     });
     if (!account) throw new NotFoundException('Meta account not found');
 
-    if (account.facebookAccount) {
-      if (account.facebookAccount.tokenStatus !== FacebookTokenStatus.ACTIVE) {
+    const facebook =
+      account.facebookAccount ??
+      (await this.getPrimaryFacebookAccount(account.userId));
+
+    if (facebook) {
+      if (facebook.tokenStatus !== FacebookTokenStatus.ACTIVE) {
         throw new BadRequestException(
           'Facebook authorization expired. Reconnect your account in Settings.',
         );
       }
-      if (
-        account.facebookAccount.tokenExpiresAt &&
-        account.facebookAccount.tokenExpiresAt < new Date()
-      ) {
+      if (facebook.tokenExpiresAt && facebook.tokenExpiresAt < new Date()) {
         throw new BadRequestException('Meta token expired — reconnect required');
       }
-      return this.encryption.decrypt(account.facebookAccount.accessTokenEncrypted);
+      return this.encryption.decrypt(facebook.accessTokenEncrypted);
     }
 
     if (account.tokenExpiresAt && account.tokenExpiresAt < new Date()) {
       throw new BadRequestException('Meta token expired — reconnect required');
     }
-    try {
-      return this.encryption.decrypt(account.accessToken);
-    } catch {
-      return account.accessToken;
+    if (account.accessToken) {
+      try {
+        return this.encryption.decrypt(account.accessToken);
+      } catch {
+        return account.accessToken;
+      }
     }
+
+    if (this.isSystemTokenMode()) {
+      const systemToken = this.getSystemAccessToken();
+      if (systemToken) return systemToken;
+    }
+
+    throw new BadRequestException(
+      'No Meta access token for this account. Reconnect Facebook or use Connect with access token on Meta connection.',
+    );
   }
 
   async getPageId(userId?: string): Promise<string> {
@@ -622,7 +729,8 @@ export class MetaService {
     const configured = this.config.get('META_AD_ACCOUNT_ID')?.trim()?.replace(/^act_/, '');
     if (configured) return configured;
 
-    const accounts = await this.metaApi.getAdAccounts(systemToken);
+    const credentials = this.metaAppCredentials.resolveFromEnv();
+    const accounts = await this.metaApi.getAdAccounts(systemToken, credentials);
     if (accounts.length === 1) {
       return accounts[0].id.replace(/^act_/, '');
     }

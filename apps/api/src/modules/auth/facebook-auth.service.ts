@@ -16,7 +16,7 @@ import {
   type MetaAppCredentials,
 } from '../meta/meta-app-credentials.service';
 import { MetaAssetSyncService } from '../meta/meta-asset-sync.service';
-import { FirebaseIdTokenService } from './firebase-id-token.service';
+import { FacebookTokenValidationService } from './facebook-token-validation.service';
 import { TokenEncryptionService } from '../../common/services/token-encryption.service';
 import { AuditService } from '../audit/audit.service';
 import { FacebookAuthDto } from './dto/facebook-auth.dto';
@@ -26,8 +26,6 @@ import {
   FacebookAuthHttpException,
   type FacebookAuthStep,
   isDevelopmentEnv,
-  metaGraphAuthHint,
-  parseMetaGraphError,
   toFacebookAuthException,
 } from './facebook-auth.errors';
 import {
@@ -41,6 +39,13 @@ import {
 
 /** OAuth scopes for Firebase Facebook popup (Facebook Login for Business) */
 const FIREBASE_LOGIN_SCOPES = ['pages_show_list', 'business_management', 'ads_read'] as const;
+
+export interface FacebookAuthAdAccountSummary {
+  id: string;
+  metaAccountId: string;
+  accountName: string | null;
+  isSelected: boolean;
+}
 
 export interface FacebookAuthResponse {
   accessToken: string;
@@ -59,6 +64,17 @@ export interface FacebookAuthResponse {
     email: string | null;
     pictureUrl: string | null;
   };
+  /** Per-user ad accounts discovered for this Facebook login (tenant-isolated) */
+  adAccounts: FacebookAuthAdAccountSummary[];
+  needsAccountSelection: boolean;
+  assetSync: {
+    adAccountCount: number;
+    pageCount: number;
+    instagramCount: number;
+    businessCount: number;
+    warnings: string[];
+  };
+  userMessage?: { code: string; title: string; message: string; fix?: string };
 }
 
 @Injectable()
@@ -74,7 +90,7 @@ export class FacebookAuthService {
     private audit: AuditService,
     private config: ConfigService,
     private metaAppCredentials: MetaAppCredentialsService,
-    private firebaseIdToken: FirebaseIdTokenService,
+    private tokenValidation: FacebookTokenValidationService,
   ) {}
 
   async getDebugInfo(): Promise<FacebookOAuthDebugResponse> {
@@ -172,7 +188,8 @@ export class FacebookAuthService {
         localhostInAppDomains: true,
         localhostInFirebaseAuthorizedDomains: true,
       },
-      flow: 'Firebase signInWithPopup → POST /api/v1/auth/facebook (firebaseIdToken + Facebook accessToken)',
+      flow:
+        'Firebase signInWithPopup → POST /api/v1/auth/facebook → Graph /me + asset sync → per-user ad account selection',
       mockMeta: isMockMeta(),
       nodeEnv,
       runtime: {
@@ -244,8 +261,8 @@ export class FacebookAuthService {
       });
     });
 
-    const profile = await this.runStep('verify_facebook_token', async () =>
-      this.verifyViaFirebase(dto),
+    const identity = await this.runStep('verify_facebook_token', async () =>
+      this.tokenValidation.validateLogin(dto, appCredentials!),
     );
 
     let userId = linkToUserId;
@@ -257,7 +274,11 @@ export class FacebookAuthService {
       });
     } else {
       userId = await this.runStep('resolve_user', async () =>
-        this.findOrCreateUser(profile.id, dto.email ?? profile.email, dto.name ?? profile.name),
+        this.findOrCreateUser(
+          identity.facebookUserId,
+          dto.email ?? identity.email,
+          dto.name ?? identity.name,
+        ),
       );
     }
 
@@ -266,7 +287,7 @@ export class FacebookAuthService {
       async () => this.exchangeTokenForUser(userId!, dto.accessToken),
     );
 
-    const pictureUrl = dto.pictureUrl ?? profile.picture?.data?.url ?? null;
+    const pictureUrl = identity.pictureUrl ?? dto.avatar ?? dto.pictureUrl ?? null;
 
     const facebookAccount = await this.runStep('persist_facebook_account', async () => {
       await this.prisma.facebookAccount.updateMany({
@@ -276,21 +297,21 @@ export class FacebookAuthService {
       logFacebookAuthDb('facebookAccount.updateMany', { userId, isPrimary: false });
 
       const account = await this.prisma.facebookAccount.upsert({
-        where: { userId_facebookUserId: { userId: userId!, facebookUserId: profile.id } },
+        where: { userId_facebookUserId: { userId: userId!, facebookUserId: identity.facebookUserId } },
         update: {
           accessTokenEncrypted: this.encryption.encrypt(metaAccessToken),
           tokenExpiresAt: expiresAt,
-          name: dto.name ?? profile.name,
-          email: dto.email ?? profile.email,
+          name: dto.name ?? identity.name,
+          email: dto.email ?? identity.email,
           pictureUrl,
           tokenStatus: FacebookTokenStatus.ACTIVE,
           isPrimary: true,
         },
         create: {
           userId: userId!,
-          facebookUserId: profile.id,
-          name: dto.name ?? profile.name,
-          email: dto.email ?? profile.email,
+          facebookUserId: identity.facebookUserId,
+          name: dto.name ?? identity.name,
+          email: dto.email ?? identity.email,
           pictureUrl,
           accessTokenEncrypted: this.encryption.encrypt(metaAccessToken),
           tokenExpiresAt: expiresAt,
@@ -301,7 +322,7 @@ export class FacebookAuthService {
       logFacebookAuthDb('facebookAccount.upsert', {
         userId,
         facebookAccountId: account.id,
-        facebookUserId: profile.id,
+        facebookUserId: identity.facebookUserId,
       });
       return account;
     });
@@ -311,9 +332,16 @@ export class FacebookAuthService {
         userId: userId!,
         action: linkToUserId ? 'FACEBOOK_CONNECT' : 'FACEBOOK_LOGIN',
         resource: 'facebook_account',
-        metadata: { facebookUserId: profile.id, provider: 'firebase' },
+        metadata: { facebookUserId: identity.facebookUserId, provider: 'firebase' },
       });
       logFacebookAuthStep('audit_log', { userId, action: linkToUserId ? 'FACEBOOK_CONNECT' : 'FACEBOOK_LOGIN' });
+    });
+
+    await this.runStep('sync_user_profile', async () => {
+      await this.syncUserProfileFromFacebook(userId!, {
+        email: dto.email ?? identity.email,
+        name: dto.name ?? identity.name,
+      });
     });
 
     const tokens = await this.runStep('issue_jwt', async () => {
@@ -327,171 +355,101 @@ export class FacebookAuthService {
       return issued;
     });
 
+    let assetSync = {
+      adAccountCount: 0,
+      pageCount: 0,
+      instagramCount: 0,
+      businessCount: 0,
+      warnings: [...identity.warnings],
+    };
+    let userMessage: FacebookAuthResponse['userMessage'];
+    const credsWarning = identity.warnings.find(
+      (w) =>
+        w.includes('appsecret') ||
+        w.includes('META_APP_SECRET') ||
+        w.includes('App ID') ||
+        w.includes('APP_CREDENTIALS'),
+    );
+    if (credsWarning) {
+      userMessage = {
+        code: 'APP_CREDENTIALS_MISMATCH',
+        title: 'Meta app configuration',
+        message:
+          'Signed in with Facebook, but server Meta credentials need to match Firebase.',
+        fix: 'Copy App ID and App Secret from Meta → Settings → Basic into .env and Firebase Authentication → Facebook, then restart pnpm dev.',
+      };
+    }
+
     await this.runStep('sync_meta_assets', async () => {
       try {
-        await this.assetSync.syncAllAssets(
+        const syncResult = await this.assetSync.syncAllAssets(
           userId!,
           facebookAccount.id,
           metaAccessToken,
           expiresAt,
-          profile.id,
+          identity.facebookUserId,
+          {
+            name: identity.name,
+            email: identity.email,
+            pictureUrl: pictureUrl ?? undefined,
+          },
         );
-        logFacebookAuthStep('sync_meta_assets', { userId, success: true });
+        assetSync = {
+          adAccountCount: syncResult.adAccountCount,
+          pageCount: syncResult.pageCount,
+          instagramCount: syncResult.instagramCount,
+          businessCount: syncResult.businessCount,
+          warnings: [...assetSync.warnings, ...syncResult.warnings],
+        };
+        userMessage = syncResult.userMessage;
+        logFacebookAuthStep('sync_meta_assets', { userId, ...assetSync });
       } catch (err) {
-        this.logger.warn(
-          { err: (err as Error).message, userId, stack: (err as Error).stack },
-          'Meta asset sync failed after Facebook login (non-fatal)',
-        );
+        const msg = (err as Error).message;
+        assetSync.warnings.push(msg);
+        this.logger.warn({ err: msg, userId }, 'Meta asset sync failed after Facebook login');
       }
     });
+
+    const adAccounts = await this.listUserAdAccountSummaries(userId!);
 
     return {
       ...tokens,
       connected: true,
       facebook: {
-        id: profile.id,
-        name: dto.name ?? profile.name ?? null,
-        email: dto.email ?? profile.email ?? null,
+        id: identity.facebookUserId,
+        name: dto.name ?? identity.name ?? null,
+        email: dto.email ?? identity.email ?? null,
         pictureUrl,
       },
+      adAccounts,
+      needsAccountSelection:
+        adAccounts.length === 0 ||
+        (adAccounts.length > 1 && !adAccounts.some((a) => a.isSelected)),
+      assetSync,
+      userMessage,
     };
   }
 
-  /** Login verification via Firebase (does not require Meta app secret). */
-  private async verifyViaFirebase(dto: FacebookAuthDto): Promise<{
-    id: string;
-    name?: string;
-    email?: string;
-    picture?: { data?: { url?: string } };
-  }> {
-    logFacebookAuthStep('verify_facebook_token', {
-      method: 'firebase_id_token',
-      facebookUserId: dto.facebookUserId,
-      firebaseUid: dto.firebaseUid,
+  private async listUserAdAccountSummaries(userId: string): Promise<FacebookAuthAdAccountSummary[]> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { selectedMetaAccountId: true },
     });
-
-    const verified = await this.firebaseIdToken.verifyFacebookLogin({
-      firebaseIdToken: dto.firebaseIdToken,
-      firebaseUid: dto.firebaseUid,
-      facebookUserId: dto.facebookUserId,
+    const rows = await this.prisma.metaAccount.findMany({
+      where: { userId, isActive: true },
+      select: {
+        id: true,
+        metaAccountId: true,
+        accountName: true,
+      },
+      orderBy: { accountName: 'asc' },
     });
-
-    return {
-      id: verified.facebookUserId,
-      name: dto.name ?? undefined,
-      email: dto.email ?? verified.email,
-      picture: dto.pictureUrl ? { data: { url: dto.pictureUrl } } : undefined,
-    };
-  }
-
-  /** Optional Meta Graph verification (requires matching META_APP_SECRET). */
-  private async verifyFacebookAccessTokenViaMeta(
-    dto: FacebookAuthDto,
-    credentials: MetaAppCredentials,
-  ): Promise<{
-    id: string;
-    name?: string;
-    email?: string;
-    picture?: { data?: { url?: string } };
-  }> {
-    logFacebookAuthStep('verify_facebook_token', {
-      facebookUserId: dto.facebookUserId,
-      configuredMetaAppId: credentials.appId,
-      method: 'debug_token',
-    });
-
-    let inspected: Awaited<ReturnType<MetaApiService['inspectAccessToken']>>;
-    try {
-      inspected = await this.metaApi.inspectAccessToken(dto.accessToken, credentials);
-    } catch (err) {
-      const raw = err instanceof Error ? err.message : String(err);
-      const graph = parseMetaGraphError(raw);
-      const hint = metaGraphAuthHint(graph.graphMessage ?? raw);
-      throw new FacebookAuthHttpException({
-        error: 'FACEBOOK_AUTH_FAILED',
-        message:
-          graph.graphMessage ??
-          'Meta rejected your App ID / App Secret while validating the Facebook token.',
-        step: 'verify_facebook_token',
-        statusCode: 502,
-        meta: graph.graphCode
-          ? {
-              graphCode: graph.graphCode,
-              graphType: graph.graphType,
-              fbtraceId: graph.fbtraceId,
-            }
-          : undefined,
-        ...(isDevelopmentEnv() && {
-          development: {
-            hint,
-            cause: 'debug_token',
-            configuredAppId: credentials.appId,
-          },
-        }),
-      });
-    }
-
-    logFacebookAuthStep('verify_facebook_token', {
-      tokenValid: inspected.isValid,
-      tokenAppId: inspected.appId ?? null,
-      tokenUserId: inspected.userId ?? null,
-      configuredAppId: credentials.appId,
-    });
-
-    if (!inspected.isValid) {
-      throw new UnauthorizedException('Facebook access token is invalid or expired');
-    }
-
-    if (inspected.appId && inspected.appId !== credentials.appId) {
-      throw new FacebookAuthHttpException({
-        error: 'FACEBOOK_AUTH_FAILED',
-        message: `This Facebook token was issued by Meta app ${inspected.appId}, but the server is configured for app ${credentials.appId}. Use the same App ID in Firebase Authentication → Facebook and META_APP_ID in .env.`,
-        step: 'verify_facebook_token',
-        statusCode: 502,
-        ...(isDevelopmentEnv() && {
-          development: {
-            hint: 'Firebase Facebook provider App ID must equal META_APP_ID.',
-            tokenAppId: inspected.appId,
-            configuredAppId: credentials.appId,
-          },
-        }),
-      });
-    }
-
-    const graphUserId = inspected.userId ?? dto.facebookUserId;
-    if (graphUserId !== dto.facebookUserId) {
-      throw new UnauthorizedException('Facebook user ID does not match access token');
-    }
-
-    const baseProfile = {
-      id: graphUserId,
-      name: dto.name ?? undefined,
-      email: dto.email ?? undefined,
-      picture: dto.pictureUrl ? { data: { url: dto.pictureUrl } } : undefined,
-    };
-
-    try {
-      const enriched = await this.metaApi.getUserProfile(dto.accessToken, credentials);
-      logFacebookAuthStep('verify_facebook_token', {
-        graphEnriched: true,
-        graphEmailPresent: Boolean(enriched.email),
-      });
-      return enriched;
-    } catch (err) {
-      const raw = err instanceof Error ? err.message : String(err);
-      const graph = parseMetaGraphError(raw);
-      if (graph.graphMessage?.includes('appsecret_proof')) {
-        this.logger.warn(
-          {
-            configuredAppId: credentials.appId,
-            hint: metaGraphAuthHint(graph.graphMessage),
-          },
-          'getUserProfile skipped after successful debug_token — fix META_APP_SECRET for full Graph API access',
-        );
-        return baseProfile;
-      }
-      throw err;
-    }
+    return rows.map((r) => ({
+      id: r.id,
+      metaAccountId: r.metaAccountId,
+      accountName: r.accountName,
+      isSelected: r.id === user?.selectedMetaAccountId,
+    }));
   }
 
   private validatePayload(dto: FacebookAuthDto): void {
@@ -633,6 +591,41 @@ export class FacebookAuthService {
     });
 
     return user.id;
+  }
+
+  private async syncUserProfileFromFacebook(
+    userId: string,
+    profile: { email?: string | null; name?: string | null },
+  ): Promise<void> {
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) return;
+
+    const fbEmail = profile.email?.trim().toLowerCase();
+    const isRealFacebookEmail = Boolean(
+      fbEmail && !fbEmail.endsWith('@facebook.com') && fbEmail.includes('@'),
+    );
+    const isDevPlaceholder =
+      user.email.endsWith('@bulkads.local') || user.email.startsWith('fb_');
+
+    const updates: { email?: string; firstName?: string; lastName?: string } = {};
+
+    if (profile.name?.trim()) {
+      const [firstName, ...rest] = profile.name.trim().split(/\s+/);
+      updates.firstName = firstName || user.firstName || undefined;
+      updates.lastName = rest.join(' ') || user.lastName || undefined;
+    }
+
+    if (isRealFacebookEmail && isDevPlaceholder) {
+      const conflict = await this.prisma.user.findUnique({ where: { email: fbEmail! } });
+      if (!conflict || conflict.id === userId) {
+        updates.email = fbEmail!;
+      }
+    }
+
+    if (Object.keys(updates).length === 0) return;
+
+    await this.prisma.user.update({ where: { id: userId }, data: updates });
+    logFacebookAuthDb('user.update', { userId, ...updates });
   }
 
   private async issueTokens(userId: string) {

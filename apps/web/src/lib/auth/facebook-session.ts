@@ -18,6 +18,21 @@ export interface AppAuthResponse {
     email: string | null;
     pictureUrl: string | null;
   };
+  adAccounts?: Array<{
+    id: string;
+    metaAccountId: string;
+    accountName: string | null;
+    isSelected: boolean;
+  }>;
+  needsAccountSelection?: boolean;
+  assetSync?: {
+    adAccountCount: number;
+    pageCount: number;
+    instagramCount: number;
+    businessCount?: number;
+    warnings: string[];
+  };
+  userMessage?: { code: string; title: string; message: string; fix?: string };
 }
 
 /** Exchange Firebase Facebook credentials for application JWT */
@@ -36,6 +51,7 @@ export async function authenticateWithBackend(
       firebaseUid: facebook.firebaseUid,
       name: facebook.name ?? undefined,
       email: facebook.email ?? undefined,
+      avatar: facebook.pictureUrl ?? undefined,
       pictureUrl: facebook.pictureUrl ?? undefined,
     },
     appJwt ?? null,

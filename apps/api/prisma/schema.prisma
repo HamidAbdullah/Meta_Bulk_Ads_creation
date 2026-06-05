@@ -114,6 +114,7 @@ model User {
   facebookAccounts      FacebookAccount[]
   metaAppSettings       UserMetaAppSettings?
   metaAccounts          MetaAccount[]
+  metaBusinesses        MetaBusiness[]
   uploadJobs            UploadJob[]
   auditLogs             AuditLog[]
   createdAt             DateTime   @default(now()) @map("created_at")
@@ -196,6 +197,7 @@ model FacebookAccount {
   facebookPages         FacebookPage[]
   instagramAccounts     InstagramAccount[]
   metaAccounts          MetaAccount[]
+  metaBusinesses        MetaBusiness[]
   createdAt             DateTime            @default(now()) @map("created_at")
   updatedAt             DateTime            @updatedAt @map("updated_at")
 
@@ -254,6 +256,22 @@ model InstagramAccount {
 
   @@unique([facebookAccountId, instagramId])
   @@map("instagram_accounts")
+}
+
+model MetaBusiness {
+  id                String          @id @default(uuid())
+  userId            String          @map("user_id")
+  user              User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  facebookAccountId String          @map("facebook_account_id")
+  facebookAccount   FacebookAccount @relation(fields: [facebookAccountId], references: [id], onDelete: Cascade)
+  businessId        String          @map("business_id")
+  name              String?
+  syncedAt          DateTime?       @map("synced_at")
+  createdAt         DateTime        @default(now()) @map("created_at")
+  updatedAt         DateTime        @updatedAt @map("updated_at")
+
+  @@unique([facebookAccountId, businessId])
+  @@map("meta_businesses")
 }
 
 model MetaAccount {

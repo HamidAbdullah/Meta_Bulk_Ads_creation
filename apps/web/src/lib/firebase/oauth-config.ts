@@ -1,12 +1,9 @@
 import type { FacebookAuthProvider } from 'firebase/auth';
 import { firebaseConfig, isFirebaseConfigured } from './config';
 
-const LOG_PREFIX = '[Facebook Auth]';
-
 /**
  * Facebook Login for Business requires at least one business permission.
  * `public_profile` alone causes: "This app needs at least one supported permission."
- * Do not request `email` here (invalid for many apps in OAuth scope string).
  */
 export const FIREBASE_FACEBOOK_OAUTH_SCOPES = [
   'pages_show_list',
@@ -37,29 +34,17 @@ export function getEffectiveOAuthScopes(provider: FacebookAuthProvider): string[
   return added.length > 0 ? [...added] : [...FIREBASE_FACEBOOK_OAUTH_SCOPES];
 }
 
+/** Dev-only diagnostic logging — never shown in UI */
 export function logOAuthPreflight(provider: FacebookAuthProvider): void {
-  const metaAppId = process.env.NEXT_PUBLIC_META_APP_ID ?? '(set META_APP_ID on API; same as Firebase Facebook App ID)';
+  if (process.env.NODE_ENV !== 'development') return;
+  const metaAppId = process.env.NEXT_PUBLIC_META_APP_ID?.trim() ?? '(unset)';
   const configId = getFacebookLoginConfigId();
-  console.info(`${LOG_PREFIX} OAuth preflight`, {
+  console.info('[Facebook Auth] OAuth preflight', {
     firebaseConfigured: isFirebaseConfigured(),
     firebaseProjectId: firebaseConfig.projectId ?? '(missing)',
-    firebaseAuthDomain: firebaseConfig.authDomain ?? '(missing)',
     facebookAppId: metaAppId,
-    facebookLoginConfigId: configId ?? '(not set — using scopes)',
+    facebookLoginConfigId: configId ?? '(scopes mode)',
     requestedScopes: getEffectiveOAuthScopes(provider),
-    providerScopesViaAddScope: provider.getScopes(),
-    customParameters: provider.getCustomParameters(),
     oauthRedirectUri: getFirebaseOAuthRedirectUri(),
-    authorizedDomainsChecklist: ['localhost', '127.0.0.1', firebaseConfig.authDomain].filter(Boolean),
   });
-}
-
-export async function fetchServerOAuthDebug(apiBaseUrl: string): Promise<unknown> {
-  try {
-    const res = await fetch(`${apiBaseUrl}/auth/facebook/debug`);
-    if (!res.ok) return { error: res.statusText };
-    return res.json();
-  } catch (e) {
-    return { error: e instanceof Error ? e.message : 'Failed to fetch debug' };
-  }
 }

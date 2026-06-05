@@ -111,7 +111,7 @@ export default function CampaignsPage() {
           <CardContent className="py-16 text-center">
             <p className="text-muted-foreground mb-4">No campaigns yet.</p>
             <Button asChild variant="outline">
-              <Link href="/connect-meta">Connect Meta account</Link>
+              <Link href="/meta-assets">Connect Meta account</Link>
             </Button>
           </CardContent>
         </Card>

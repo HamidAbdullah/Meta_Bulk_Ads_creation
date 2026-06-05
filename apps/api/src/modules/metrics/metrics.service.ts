@@ -10,7 +10,8 @@ export class MetricsService {
     const where = roleName === 'ADMIN' ? {} : { userId };
 
     const accountWhere = roleName === 'ADMIN' ? {} : { userId };
-    const [total, active, completed, failed, adsSum, totalCampaigns, totalAdSets, recentJobs] =
+    const fbWhere = roleName === 'ADMIN' ? {} : { userId };
+    const [total, active, completed, failed, adsSum, totalCampaigns, totalAdSets, recentJobs, connectedAccounts, adAccounts, activeFacebookConnections] =
       await Promise.all([
       this.prisma.uploadJob.count({ where }),
       this.prisma.uploadJob.count({
@@ -40,6 +41,15 @@ export class MetricsService {
           totalCreatives: true,
           createdAt: true,
         },
+      }),
+      this.prisma.facebookAccount.count({
+        where: { ...fbWhere, tokenStatus: 'ACTIVE' },
+      }),
+      this.prisma.metaAccount.count({
+        where: { ...accountWhere, isActive: true },
+      }),
+      this.prisma.facebookAccount.count({
+        where: { ...fbWhere, tokenStatus: 'ACTIVE', isPrimary: true },
       }),
     ]);
 
@@ -85,6 +95,9 @@ export class MetricsService {
       totalAdSets,
       totalAdsCreated: created,
       uploadSuccessRate: successRate,
+      connectedAccounts,
+      adAccounts,
+      metaConnected: activeFacebookConnections > 0,
       charts: { dailyUploads },
       recentActivity: recentJobs,
     };

@@ -13,13 +13,23 @@ import {
   Line,
   CartesianGrid,
 } from 'recharts';
+import {
+  Building2,
+  CheckCircle2,
+  Layers,
+  Megaphone,
+  Plug,
+  Upload,
+  Zap,
+  Activity,
+} from 'lucide-react';
 import { api } from '@/lib/api';
 import { useAuthStore } from '@/stores/auth-store';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
-import { Zap } from 'lucide-react';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 
 type DashboardData = {
   totalJobs: number;
@@ -30,6 +40,9 @@ type DashboardData = {
   totalAdSets: number;
   totalAdsCreated: number;
   uploadSuccessRate: number;
+  connectedAccounts: number;
+  adAccounts: number;
+  metaConnected: boolean;
   charts: {
     dailyUploads: {
       date: string;
@@ -66,12 +79,17 @@ export default function DashboardPage() {
   });
 
   const stats = [
-    { label: 'Campaigns', value: data?.totalCampaigns ?? 0 },
-    { label: 'Ad Sets', value: data?.totalAdSets ?? 0 },
-    { label: 'Upload Jobs', value: data?.totalJobs ?? 0 },
-    { label: 'Ads Created', value: data?.totalAdsCreated ?? 0 },
-    { label: 'Success Rate', value: `${data?.uploadSuccessRate ?? 0}%` },
-    { label: 'Failed Jobs', value: data?.failedJobs ?? 0 },
+    {
+      label: 'Connected accounts',
+      value: data?.connectedAccounts ?? 0,
+      icon: Plug,
+      href: '/meta-assets',
+    },
+    { label: 'Ad accounts', value: data?.adAccounts ?? 0, icon: Building2, href: '/meta-assets' },
+    { label: 'Campaigns', value: data?.totalCampaigns ?? 0, icon: Megaphone, href: '/campaigns' },
+    { label: 'Ads uploaded', value: data?.totalAdsCreated ?? 0, icon: Upload, href: '/jobs' },
+    { label: 'Active jobs', value: data?.activeJobs ?? 0, icon: Activity, href: '/jobs' },
+    { label: 'Success rate', value: `${data?.uploadSuccessRate ?? 0}%`, icon: CheckCircle2 },
   ];
 
   return (
@@ -79,15 +97,36 @@ export default function DashboardPage() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Dashboard</h1>
-          <p className="text-muted-foreground mt-1">Bulk Meta ad creation at a glance</p>
+          <p className="text-muted-foreground mt-1">Your Meta ad operations at a glance</p>
         </div>
-        <Button asChild className="bg-[#1877F2] hover:bg-[#166fe0]">
-          <Link href="/upload-job">
-            <Zap className="h-4 w-4 mr-2" />
-            New bulk upload
-          </Link>
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button asChild variant="outline" size="sm">
+            <Link href="/meta-assets">
+              <Layers className="h-4 w-4 mr-1.5" />
+              Manage assets
+            </Link>
+          </Button>
+          <Button asChild className="bg-[#1877F2] hover:bg-[#166fe0]" size="sm">
+            <Link href="/upload-job">
+              <Zap className="h-4 w-4 mr-1.5" />
+              Bulk upload
+            </Link>
+          </Button>
+        </div>
       </div>
+
+      {!isLoading && data && !data.metaConnected && (
+        <Alert variant="warning">
+          <Plug className="h-4 w-4" />
+          <AlertTitle>Meta not connected</AlertTitle>
+          <AlertDescription className="flex flex-wrap items-center gap-2 mt-1">
+            Connect Facebook to sync ad accounts and start creating campaigns.
+            <Button asChild size="sm" variant="outline" className="ml-auto">
+              <Link href="/meta-assets">Connect Meta</Link>
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
 
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
         {isLoading
@@ -101,25 +140,36 @@ export default function DashboardPage() {
                 </CardContent>
               </Card>
             ))
-          : stats.map((s) => (
-              <Card key={s.label} className="border-border/60 shadow-sm">
-                <CardHeader className="pb-2">
-                  <CardTitle className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
-                    {s.label}
-                  </CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <p className="text-2xl font-bold tabular-nums">{s.value}</p>
-                </CardContent>
-              </Card>
-            ))}
+          : stats.map((s) => {
+              const Icon = s.icon;
+              const inner = (
+                <Card className="border-border/60 shadow-sm hover:shadow-md transition-shadow h-full">
+                  <CardHeader className="pb-2 flex flex-row items-center justify-between space-y-0">
+                    <CardTitle className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+                      {s.label}
+                    </CardTitle>
+                    <Icon className="h-4 w-4 text-muted-foreground/60" />
+                  </CardHeader>
+                  <CardContent>
+                    <p className="text-2xl font-bold tabular-nums">{s.value}</p>
+                  </CardContent>
+                </Card>
+              );
+              return s.href ? (
+                <Link key={s.label} href={s.href} className="block">
+                  {inner}
+                </Link>
+              ) : (
+                <div key={s.label}>{inner}</div>
+              );
+            })}
       </div>
 
       <div className="grid lg:grid-cols-3 gap-6">
         <Card className="lg:col-span-2 border-border/60 shadow-sm">
           <CardHeader>
             <CardTitle>Daily ads created</CardTitle>
-            <CardDescription>Creatives processed per day (last 30 days)</CardDescription>
+            <CardDescription>Last 30 days</CardDescription>
           </CardHeader>
           <CardContent className="h-72">
             {isLoading ? (
@@ -137,50 +187,27 @@ export default function DashboardPage() {
             )}
           </CardContent>
         </Card>
+
         <Card className="border-border/60 shadow-sm">
           <CardHeader>
-            <CardTitle>Upload activity</CardTitle>
-            <CardDescription>Jobs started per day</CardDescription>
+            <CardTitle>Quick actions</CardTitle>
           </CardHeader>
-          <CardContent className="h-72">
-            {isLoading ? (
-              <Skeleton className="h-full w-full" />
-            ) : (
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={data?.charts.dailyUploads ?? []}>
-                  <XAxis dataKey="date" tick={{ fontSize: 10 }} />
-                  <YAxis allowDecimals={false} />
-                  <Tooltip />
-                  <Bar dataKey="uploads" fill="hsl(var(--muted-foreground))" name="Jobs" radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            )}
+          <CardContent className="space-y-2">
+            <Button asChild variant="outline" className="w-full justify-start">
+              <Link href="/campaigns/new">Create campaign</Link>
+            </Button>
+            <Button asChild variant="outline" className="w-full justify-start">
+              <Link href="/upload-job">Bulk upload</Link>
+            </Button>
+            <Button asChild variant="outline" className="w-full justify-start">
+              <Link href="/meta-assets">Connect Meta</Link>
+            </Button>
+            <Button asChild variant="outline" className="w-full justify-start">
+              <Link href="/meta-assets">Manage assets</Link>
+            </Button>
           </CardContent>
         </Card>
       </div>
-
-      <Card className="border-border/60 shadow-sm">
-        <CardHeader>
-          <CardTitle>Success vs failed</CardTitle>
-          <CardDescription>Daily ad-level outcomes</CardDescription>
-        </CardHeader>
-        <CardContent className="h-64">
-          {isLoading ? (
-            <Skeleton className="h-full w-full" />
-          ) : (
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={data?.charts.dailyUploads ?? []}>
-                <CartesianGrid strokeDasharray="3 3" className="stroke-muted" />
-                <XAxis dataKey="date" tick={{ fontSize: 10 }} />
-                <YAxis domain={[0, 100]} />
-                <Tooltip />
-                <Line type="monotone" dataKey="successRate" stroke="#22c55e" name="Success %" strokeWidth={2} />
-                <Line type="monotone" dataKey="failureRate" stroke="#ef4444" name="Failure %" strokeWidth={2} />
-              </LineChart>
-            </ResponsiveContainer>
-          )}
-        </CardContent>
-      </Card>
 
       <Card className="border-border/60 shadow-sm">
         <CardHeader className="flex flex-row items-center justify-between">
@@ -200,7 +227,13 @@ export default function DashboardPage() {
               ))}
             </div>
           ) : !data?.recentActivity?.length ? (
-            <p className="text-sm text-muted-foreground py-8 text-center">No upload jobs yet. Start a bulk upload.</p>
+            <div className="text-center py-12 text-muted-foreground">
+              <Upload className="h-10 w-10 mx-auto mb-3 opacity-40" />
+              <p className="text-sm">No upload jobs yet.</p>
+              <Button asChild className="mt-4" size="sm">
+                <Link href="/upload-job">Start bulk upload</Link>
+              </Button>
+            </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
@@ -222,9 +255,6 @@ export default function DashboardPage() {
                       </td>
                       <td className="py-3 tabular-nums text-muted-foreground">
                         {job.createdAds}/{job.totalCreatives}
-                        {job.failedAds > 0 && (
-                          <span className="text-destructive ml-1">({job.failedAds} failed)</span>
-                        )}
                       </td>
                       <td className="py-3 text-muted-foreground">
                         {new Date(job.createdAt).toLocaleDateString()}
@@ -240,6 +270,24 @@ export default function DashboardPage() {
               </table>
             </div>
           )}
+        </CardContent>
+      </Card>
+
+      <Card className="border-border/60 shadow-sm">
+        <CardHeader>
+          <CardTitle className="text-base">System status</CardTitle>
+        </CardHeader>
+        <CardContent className="flex flex-wrap gap-4 text-sm">
+          <div className="flex items-center gap-2">
+            <span
+              className={`h-2 w-2 rounded-full ${data?.metaConnected ? 'bg-emerald-500' : 'bg-amber-500'}`}
+            />
+            Meta {data?.metaConnected ? 'connected' : 'not connected'}
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="h-2 w-2 rounded-full bg-emerald-500" />
+            API operational
+          </div>
         </CardContent>
       </Card>
     </div>

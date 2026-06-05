@@ -9,6 +9,7 @@ import { AuditModule } from '../audit/audit.module';
 import { MetaModule } from '../meta/meta.module';
 import { FacebookAuthService } from './facebook-auth.service';
 import { FirebaseIdTokenService } from './firebase-id-token.service';
+import { FacebookTokenValidationService } from './facebook-token-validation.service';
 
 @Module({
   imports: [
@@ -24,7 +25,13 @@ import { FirebaseIdTokenService } from './firebase-id-token.service';
     MetaModule,
   ],
   controllers: [AuthController],
-  providers: [AuthService, JwtStrategy, FacebookAuthService, FirebaseIdTokenService],
+  providers: [
+    AuthService,
+    JwtStrategy,
+    FacebookAuthService,
+    FirebaseIdTokenService,
+    FacebookTokenValidationService,
+  ],
   exports: [AuthService, JwtModule, FacebookAuthService],
 })
 export class AuthModule {}

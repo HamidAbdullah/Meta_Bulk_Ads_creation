@@ -1,4 +1,5 @@
 import { useAuthStore } from '@/stores/auth-store';
+import { clearLocalSession } from '@/lib/session-cleanup';
 
 /** Use same-origin proxy on HTTPS (ngrok) to avoid mixed-content blocking. */
 function resolveApiBaseUrl(): string {
@@ -26,9 +27,9 @@ async function refreshAccessToken(): Promise<string | null> {
   if (refreshPromise) return refreshPromise;
 
   refreshPromise = (async () => {
-    const { refreshToken, user, setAuth, logout } = useAuthStore.getState();
+    const { refreshToken, user, setAuth } = useAuthStore.getState();
     if (!refreshToken || !user) {
-      logout();
+      clearLocalSession();
       return null;
     }
 
@@ -49,7 +50,7 @@ async function refreshAccessToken(): Promise<string | null> {
       setAuth(data);
       return data.accessToken;
     } catch {
-      logout();
+      clearLocalSession();
       if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
         window.location.href = '/login';
       }
@@ -85,11 +86,16 @@ async function request<T>(
 
   if (!res.ok) {
     const err = (await res.json().catch(() => ({}))) as {
-      message?: string | string[];
+      message?: string | string[] | { message?: string; development?: { hint?: string } };
       error?: string;
+      step?: string;
       development?: { hint?: string };
     };
-    const raw = err.message;
+    const nested =
+      typeof err.message === 'object' && err.message !== null && !Array.isArray(err.message)
+        ? err.message
+        : undefined;
+    const raw = nested?.message ?? err.message;
     let message = Array.isArray(raw)
       ? raw.join('. ')
       : typeof raw === 'string'
@@ -97,8 +103,13 @@ async function request<T>(
         : typeof err.error === 'string' && err.error !== 'FACEBOOK_AUTH_FAILED'
           ? err.error
           : res.statusText || 'Request failed';
-    if (process.env.NODE_ENV === 'development' && err.development?.hint) {
-      message = `${message} ${err.development.hint}`;
+    const hint = err.development?.hint ?? nested?.development?.hint;
+    if (process.env.NODE_ENV === 'development' && hint) {
+      message = `${message} ${hint}`;
+    }
+    if (res.status === 502 && message === 'Bad Gateway') {
+      message =
+        'API returned 502. Ensure pnpm dev is running (API on port 4000), ngrok points to port 3000, and .env FRONTEND_URL matches your current ngrok URL.';
     }
     throw new ApiError(res.status, message);
   }
@@ -112,6 +123,7 @@ export const api = {
     request<T>(path, { method: 'POST', body: body ? JSON.stringify(body) : undefined }, token),
   patch: <T>(path: string, body?: unknown, token?: string | null) =>
     request<T>(path, { method: 'PATCH', body: body ? JSON.stringify(body) : undefined }, token),
+  delete: <T>(path: string, token?: string | null) => request<T>(path, { method: 'DELETE' }, token),
   upload: <T>(path: string, formData: FormData, token?: string | null) =>
     request<T>(path, { method: 'POST', body: formData }, token),
 };

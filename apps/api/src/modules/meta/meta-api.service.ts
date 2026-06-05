@@ -176,6 +176,22 @@ export class MetaApiService {
     return data.data ?? [];
   }
 
+  async getBusinesses(
+    accessToken: string,
+    credentials?: MetaAppCredentials,
+  ): Promise<Array<{ id: string; name: string }>> {
+    if (isMockMeta()) {
+      return [{ id: 'mock-business-id', name: 'Demo Business Manager' }];
+    }
+    const data = await this.graphGet<{ data: Array<{ id: string; name: string }> }>(
+      accessToken,
+      'me/businesses',
+      { fields: 'id,name', limit: '500' },
+      credentials,
+    );
+    return data.data ?? [];
+  }
+
   async refreshLongLivedToken(
     currentToken: string,
   ): Promise<{ accessToken: string; expiresIn?: number }> {
@@ -615,6 +631,11 @@ export class MetaApiService {
     }
   }
 
+  private isInvalidAppSecretProofError(err: unknown): boolean {
+    const msg = err instanceof Error ? err.message : String(err);
+    return msg.includes('appsecret_proof') || msg.includes('Invalid appsecret_proof');
+  }
+
   private async graphGet<T>(
     accessToken: string,
     path: string,
@@ -624,7 +645,15 @@ export class MetaApiService {
     const params = new URLSearchParams(query);
     this.appendGraphAuthParams(params, accessToken, credentials);
     const url = `${this.baseUrl}/${path}?${params}`;
-    return this.request<T>(url);
+    try {
+      return await this.request<T>(url);
+    } catch (err) {
+      if (!this.isInvalidAppSecretProofError(err)) throw err;
+      this.logger.warn({ path }, 'Graph GET failed appsecret_proof; retrying without proof');
+      const fallback = new URLSearchParams(query);
+      fallback.set('access_token', accessToken);
+      return this.request<T>(`${this.baseUrl}/${path}?${fallback}`);
+    }
   }
 
   private async graphPost<T>(

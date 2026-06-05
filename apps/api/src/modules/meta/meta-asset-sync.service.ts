@@ -1,9 +1,24 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import {
+  META_AUTH_ERROR_CODES,
+  META_AUTH_MESSAGES,
+  metaAuthMessageFromGraph,
+} from '@bulk-ads/shared';
 import { FacebookTokenStatus } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MetaApiService } from './meta-api.service';
 import { MetaAppCredentialsService } from './meta-app-credentials.service';
 import { TokenEncryptionService } from '../../common/services/token-encryption.service';
+import { isMockMeta } from '../../config/local.config';
+
+export interface MetaAssetSyncResult {
+  adAccountCount: number;
+  pageCount: number;
+  instagramCount: number;
+  businessCount: number;
+  warnings: string[];
+  userMessage?: { code: string; title: string; message: string; fix?: string };
+}
 
 @Injectable()
 export class MetaAssetSyncService implements OnModuleInit {
@@ -65,26 +80,58 @@ export class MetaAssetSyncService implements OnModuleInit {
     accessToken: string,
     tokenExpiresAt: Date,
     facebookUserId: string,
-  ) {
+    profileHint?: { name?: string; email?: string; pictureUrl?: string },
+  ): Promise<MetaAssetSyncResult> {
     const encrypted = this.encryption.encrypt(accessToken);
     const credentials = await this.metaAppCredentials.resolveForUser(userId);
+    const warnings: string[] = [];
 
-    const profile = await this.metaApi.getUserProfile(accessToken, credentials);
-    await this.prisma.facebookAccount.update({
-      where: { id: facebookAccountId },
-      data: {
-        name: profile.name,
-        email: profile.email,
-        pictureUrl: profile.picture?.data?.url,
-        accessTokenEncrypted: encrypted,
-        tokenExpiresAt,
-        tokenStatus: FacebookTokenStatus.ACTIVE,
-        lastSyncedAt: new Date(),
-      },
-    });
+    try {
+      const profile = await this.metaApi.getUserProfile(accessToken, credentials);
+      await this.prisma.facebookAccount.update({
+        where: { id: facebookAccountId },
+        data: {
+          name: profile.name ?? profileHint?.name,
+          email: profile.email ?? profileHint?.email,
+          pictureUrl: profile.picture?.data?.url ?? profileHint?.pictureUrl,
+          accessTokenEncrypted: encrypted,
+          tokenExpiresAt,
+          tokenStatus: FacebookTokenStatus.ACTIVE,
+          lastSyncedAt: new Date(),
+        },
+      });
+    } catch (err) {
+      warnings.push((err as Error).message);
+      await this.prisma.facebookAccount.update({
+        where: { id: facebookAccountId },
+        data: {
+          name: profileHint?.name,
+          email: profileHint?.email,
+          pictureUrl: profileHint?.pictureUrl,
+          accessTokenEncrypted: encrypted,
+          tokenExpiresAt,
+          tokenStatus: FacebookTokenStatus.ACTIVE,
+          lastSyncedAt: new Date(),
+        },
+      });
+    }
 
-    const adAccounts = await this.metaApi.getAdAccounts(accessToken, credentials);
-    const pages = await this.metaApi.getFacebookPages(accessToken, credentials);
+    let adAccounts: Awaited<ReturnType<MetaApiService['getAdAccounts']>> = [];
+    let pages: Awaited<ReturnType<MetaApiService['getFacebookPages']>> = [];
+    let businesses: Awaited<ReturnType<MetaApiService['getBusinesses']>> = [];
+    try {
+      adAccounts = await this.metaApi.getAdAccounts(accessToken, credentials);
+      pages = await this.metaApi.getFacebookPages(accessToken, credentials);
+      businesses = await this.metaApi.getBusinesses(accessToken, credentials);
+    } catch (err) {
+      const raw = (err as Error).message;
+      warnings.push(raw);
+      const friendly = metaAuthMessageFromGraph(raw);
+      if (friendly) {
+        warnings.push(friendly.fix ? `${friendly.message} ${friendly.fix}` : friendly.message);
+      }
+    }
+    let instagramCount = 0;
 
     for (const ad of adAccounts) {
       const metaAdAccountId = ad.id.replace(/^act_/, '');
@@ -130,6 +177,41 @@ export class MetaAssetSyncService implements OnModuleInit {
       });
     }
 
+    const syncedMetaAccountIds = adAccounts.map((ad) => ad.id.replace(/^act_/, ''));
+
+    if (syncedMetaAccountIds.length > 0) {
+      await this.prisma.metaAccount.updateMany({
+        where: {
+          userId,
+          facebookAccountId,
+          isActive: true,
+          metaAccountId: { notIn: syncedMetaAccountIds },
+        },
+        data: { isActive: false },
+      });
+    }
+
+    const primaryFacebook = await this.prisma.facebookAccount.findFirst({
+      where: { userId, isPrimary: true },
+    });
+    if (primaryFacebook?.id === facebookAccountId) {
+      await this.prisma.metaAccount.updateMany({
+        where: {
+          userId,
+          isActive: true,
+          facebookAccountId: { not: facebookAccountId },
+        },
+        data: { isActive: false },
+      });
+    }
+
+    if (!isMockMeta()) {
+      await this.prisma.metaAccount.updateMany({
+        where: { userId, metaAccountId: 'demo-account' },
+        data: { isActive: false },
+      });
+    }
+
     for (const page of pages) {
       const savedPage = await this.prisma.facebookPage.upsert({
         where: {
@@ -161,6 +243,7 @@ export class MetaAssetSyncService implements OnModuleInit {
         credentials,
       );
       if (ig?.id) {
+        instagramCount += 1;
         await this.prisma.instagramAccount.upsert({
           where: {
             facebookAccountId_instagramId: { facebookAccountId, instagramId: ig.id },
@@ -210,10 +293,56 @@ export class MetaAssetSyncService implements OnModuleInit {
       }
     }
 
-    return {
-      adAccounts: adAccounts.length,
-      pages: pages.length,
+    for (const biz of businesses) {
+      await this.prisma.metaBusiness.upsert({
+        where: {
+          facebookAccountId_businessId: { facebookAccountId, businessId: biz.id },
+        },
+        update: { name: biz.name, syncedAt: new Date() },
+        create: {
+          userId,
+          facebookAccountId,
+          businessId: biz.id,
+          name: biz.name,
+          syncedAt: new Date(),
+        },
+      });
+    }
+
+    const selectedUser = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { selectedMetaAccountId: true },
+    });
+    if (selectedUser?.selectedMetaAccountId) {
+      const selectedStillActive = await this.prisma.metaAccount.findFirst({
+        where: { id: selectedUser.selectedMetaAccountId, userId, isActive: true },
+      });
+      if (!selectedStillActive) {
+        await this.prisma.user.update({
+          where: { id: userId },
+          data: { selectedMetaAccountId: null },
+        });
+      }
+    }
+
+    const result: MetaAssetSyncResult = {
+      adAccountCount: adAccounts.length,
+      pageCount: pages.length,
+      instagramCount,
+      businessCount: businesses.length,
+      warnings,
     };
+
+    if (adAccounts.length === 0) {
+      const credsHint = warnings.some(
+        (w) => w.includes('appsecret_proof') || w.includes('META_APP_SECRET'),
+      );
+      result.userMessage = credsHint
+        ? META_AUTH_MESSAGES[META_AUTH_ERROR_CODES.APP_CREDENTIALS_MISMATCH]
+        : META_AUTH_MESSAGES[META_AUTH_ERROR_CODES.NO_AD_ACCOUNTS];
+    }
+
+    return result;
   }
 
   async selectAdAccount(userId: string, metaAccountDbId: string) {

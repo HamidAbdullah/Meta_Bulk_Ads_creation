@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 import { IsEmail, IsNotEmpty, IsOptional, IsString, Matches, MinLength } from 'class-validator';
 
 export class FacebookAuthDto {
@@ -24,10 +25,16 @@ export class FacebookAuthDto {
   @IsEmail({}, { message: 'email must be a valid email address when provided' })
   email?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ description: 'Profile picture URL' })
   @IsOptional()
   @IsString()
+  @Transform(({ obj }) => obj.avatar ?? obj.pictureUrl)
   pictureUrl?: string;
+
+  @ApiPropertyOptional({ description: 'Profile picture URL (alias: avatar)' })
+  @IsOptional()
+  @IsString()
+  avatar?: string;
 
   @ApiProperty({ description: 'Firebase ID token from user.getIdToken() after sign-in' })
   @IsString()

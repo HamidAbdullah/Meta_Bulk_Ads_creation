@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, Query, Param } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Post, Query, Param } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { MetaService } from './meta.service';
 import { MetaObjectiveService } from './meta-objective.service';
@@ -40,7 +40,13 @@ export class MetaController {
   @ApiOperation({ summary: 'Meta connection mode and Instagram readiness' })
   async status(@CurrentUser() user: AuthUser) {
     const mode = this.metaService.getConnectionMode();
-    const accounts = await this.metaService.listAccounts(user.id);
+    let accounts: Awaited<ReturnType<MetaService['listAccounts']>> = [];
+    let metaListError: string | undefined;
+    try {
+      accounts = await this.metaService.listAccounts(user.id);
+    } catch (err) {
+      metaListError = (err as Error).message;
+    }
     const connection = await this.metaService.getConnectionOverview(user.id);
     const selected = accounts.find((a) => a.isSelected) ?? accounts[0];
     let accessToken: string | undefined;
@@ -71,6 +77,7 @@ export class MetaController {
       accountsConnected: accounts.length,
       connection,
       needsReconnect: connection.facebook?.needsReconnect ?? false,
+      ...(metaListError && { metaListError }),
     };
   }
 
@@ -106,6 +113,20 @@ export class MetaController {
   @ApiOperation({ summary: 'Switch active Facebook connection (ad accounts / pages use this token)' })
   activateFacebookAccount(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.metaService.activateFacebookAccount(user.id, id);
+  }
+
+  @Delete('facebook-accounts/:id')
+  @RequirePermissions(PERMISSIONS.META_CONNECT)
+  @ApiOperation({ summary: 'Disconnect a Facebook account and revoke stored tokens' })
+  disconnectFacebookAccount(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.metaService.disconnectFacebookAccount(user.id, id);
+  }
+
+  @Get('businesses')
+  @RequirePermissions(PERMISSIONS.META_CONNECT)
+  @ApiOperation({ summary: 'Synced Meta Business Managers' })
+  businesses(@CurrentUser() user: AuthUser) {
+    return this.metaService.listBusinesses(user.id);
   }
 
   @Get('connection')

@@ -6,7 +6,6 @@ import { api, ApiError } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 
 interface ManualTokenConnectProps {
   authToken: string | null;
@@ -51,71 +50,63 @@ export function ManualTokenConnect({ authToken, onMessage, disabled }: ManualTok
   });
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-lg">Connect with access token</CardTitle>
-        <p className="text-sm text-muted-foreground font-normal">
-          Paste a User access token from{' '}
-          <a
-            href="https://developers.facebook.com/tools/explorer/"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-[#1877F2] underline"
-          >
-            Graph API Explorer
-          </a>{' '}
-          or Business Manager to access another Meta user&apos;s ad accounts.
-        </p>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <div className="space-y-2">
-          <Label htmlFor="meta-access-token">User access token</Label>
-          <textarea
-            id="meta-access-token"
-            rows={3}
-            value={accessToken}
-            onChange={(e) => setAccessToken(e.target.value)}
-            placeholder="EAAxxxx…"
-            disabled={disabled || connect.isPending}
-            className="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm font-mono ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            spellCheck={false}
-            autoComplete="off"
-            {...(showToken ? {} : ({ 'data-1p-ignore': true } as object))}
-          />
-          <button
-            type="button"
-            className="text-xs text-muted-foreground underline"
-            onClick={() => setShowToken((v) => !v)}
-          >
-            {showToken ? 'Hide token' : 'Show token'}
-          </button>
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="meta-ad-account-id">Ad account ID (optional)</Label>
-          <Input
-            id="meta-ad-account-id"
-            value={adAccountId}
-            onChange={(e) => setAdAccountId(e.target.value)}
-            placeholder="1462216915647908"
-            disabled={disabled || connect.isPending}
-          />
-          <p className="text-xs text-muted-foreground">
-            Numeric ID only — limits sync to one ad account if the token has access to many.
-          </p>
-        </div>
-        <Button
+    <div className="space-y-4">
+      <div className="space-y-2">
+        <Label htmlFor="meta-access-token">User access token</Label>
+        <textarea
+          id="meta-access-token"
+          rows={3}
+          value={accessToken}
+          onChange={(e) => setAccessToken(e.target.value)}
+          placeholder="EAAxxxx…"
+          disabled={disabled || connect.isPending}
+          className="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm font-mono ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          spellCheck={false}
+          autoComplete="off"
+          {...(showToken ? {} : ({ 'data-1p-ignore': true } as object))}
+        />
+        <button
           type="button"
-          onClick={() => connect.mutate()}
-          disabled={disabled || connect.isPending || accessToken.trim().length < 20}
+          className="text-xs text-muted-foreground underline"
+          onClick={() => setShowToken((v) => !v)}
         >
-          {connect.isPending ? 'Validating token…' : 'Connect token'}
-        </Button>
+          {showToken ? 'Hide token' : 'Show token'}
+        </button>
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor="meta-ad-account-id">Ad account ID (optional)</Label>
+        <Input
+          id="meta-ad-account-id"
+          value={adAccountId}
+          onChange={(e) => setAdAccountId(e.target.value)}
+          placeholder="1462216915647908"
+          disabled={disabled || connect.isPending}
+        />
         <p className="text-xs text-muted-foreground">
-          Required token permissions: <code className="text-xs">ads_read</code> or{' '}
-          <code className="text-xs">ads_management</code>, plus <code className="text-xs">pages_show_list</code>{' '}
-          for pages/Instagram.
+          Numeric ID only — limits sync to one ad account if the token has access to many.
         </p>
-      </CardContent>
-    </Card>
+      </div>
+      <Button
+        type="button"
+        onClick={() => connect.mutate()}
+        disabled={disabled || connect.isPending || accessToken.trim().length < 20}
+      >
+        {connect.isPending ? 'Validating token…' : 'Validate & connect'}
+      </Button>
+      <p className="text-xs text-muted-foreground">
+        Paste a token from{' '}
+        <a
+          href="https://developers.facebook.com/tools/explorer/"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-[#1877F2] underline"
+        >
+          Graph API Explorer
+        </a>
+        . Required: <code className="text-xs">ads_read</code> or{' '}
+        <code className="text-xs">ads_management</code>, plus{' '}
+        <code className="text-xs">pages_show_list</code> for pages/Instagram.
+      </p>
+    </div>
   );
 }

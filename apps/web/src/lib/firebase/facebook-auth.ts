@@ -1,4 +1,3 @@
-import { FirebaseError } from 'firebase/app';
 import {
   FacebookAuthProvider,
   signInWithPopup,
@@ -10,12 +9,13 @@ import {
 import { getFirebaseAuth } from './config';
 import { parseFacebookAuthError } from './facebook-auth-errors';
 import { extractInvalidScopes } from './facebook-auth-errors.util';
+import { normalizeAuthError } from './auth-error.util';
 import {
   FIREBASE_FACEBOOK_OAUTH_SCOPES,
   getEffectiveOAuthScopes,
   getFacebookLoginConfigId,
   logOAuthPreflight,
-} from './oauth-debug';
+} from './oauth-config';
 
 export interface FacebookSignInResult {
   accessToken: string;
@@ -55,12 +55,13 @@ function maskAccessToken(token: string): string {
 }
 
 function logAuthSuccess(result: FacebookSignInResult): void {
+  if (!isDev) return;
   console.info(`${LOG_PREFIX} Login succeeded`, {
     firebaseUid: result.firebaseUid,
     facebookUserId: result.facebookUserId,
     displayName: result.name ?? '(not provided)',
     email: result.email ?? '(not provided)',
-    accessToken: isDev ? result.accessToken : maskAccessToken(result.accessToken),
+    accessToken: maskAccessToken(result.accessToken),
   });
 }
 
@@ -79,8 +80,17 @@ export async function signInWithFacebookPopup(): Promise<FacebookSignInResult> {
   const auth = getFirebaseAuth();
   const provider = buildFacebookProvider();
 
+  if (typeof window !== 'undefined') {
+    const { protocol, hostname } = window.location;
+    if (protocol !== 'https:' && hostname !== 'localhost' && hostname !== '127.0.0.1') {
+      throw new FacebookAuthError(
+        'Facebook login requires HTTPS. Open your ngrok URL (not localhost), click Visit Site, then try again.',
+        'auth/insecure-origin',
+      );
+    }
+  }
+
   logOAuthPreflight(provider);
-  console.info(`${LOG_PREFIX} Effective OAuth scopes:`, getEffectiveOAuthScopes(provider));
 
   try {
     await setPersistence(auth, browserLocalPersistence);
@@ -111,17 +121,20 @@ export async function signInWithFacebookPopup(): Promise<FacebookSignInResult> {
     logAuthSuccess(signInResult);
     return signInResult;
   } catch (error) {
+    const normalized = normalizeAuthError(error);
     const message = parseFacebookAuthError(error);
-    const invalidScopes =
-      error instanceof Error ? extractInvalidScopes(error.message) : null;
-    console.error(`${LOG_PREFIX} Login failed`, {
-      message,
-      effectiveScopes: getEffectiveOAuthScopes(provider),
-      invalidScopes,
-      code: error instanceof FirebaseError ? error.code : undefined,
-      raw: isDev ? error : undefined,
-    });
-    throw new FacebookAuthError(message, undefined, error);
+    const invalidScopes = extractInvalidScopes(normalized.message);
+    if (isDev) {
+      console.error(`${LOG_PREFIX} Login failed`, {
+        code: normalized.code,
+        message: normalized.message,
+        userMessage: message,
+        effectiveScopes: getEffectiveOAuthScopes(provider),
+        invalidScopes,
+        hostname: typeof window !== 'undefined' ? window.location.hostname : undefined,
+      });
+    }
+    throw new FacebookAuthError(message, normalized.code, error);
   }
 }
 

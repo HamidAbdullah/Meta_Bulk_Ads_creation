@@ -1,5 +1,6 @@
 import { FirebaseError } from 'firebase/app';
 import { isInvalidScopeError as detectInvalidScope } from './facebook-auth-errors.util';
+import { normalizeAuthError } from './auth-error.util';
 
 export { isInvalidScopeError } from './facebook-auth-errors.util';
 
@@ -9,14 +10,20 @@ const INSECURE_CONNECTION_PATTERN = /secure connection|isn.?t using a secure/i;
 const INSECURE_LOGIN_BLOCKED_PATTERN = /Insecure\+login\+blocked|insecure page|error_code=1349187/i;
 const APP_NOT_AVAILABLE_PATTERN = /isn.?t available|supported permission/i;
 
+function unauthorizedDomainHint(): string {
+  if (typeof window === 'undefined') {
+    return 'This domain is not authorized in Firebase Authentication settings.';
+  }
+  const host = window.location.hostname;
+  return (
+    `This domain (${host}) is not authorized in Firebase. ` +
+    `Add "${host}" under Firebase → Authentication → Settings → Authorized domains, then retry.`
+  );
+}
+
 /** User-facing message for Firebase / Facebook OAuth failures */
 export function parseFacebookAuthError(error: unknown): string {
-  const rawMessage =
-    error instanceof FirebaseError
-      ? error.message
-      : error instanceof Error
-        ? error.message
-        : '';
+  const { code, message: rawMessage } = normalizeAuthError(error);
 
   if (detectInvalidScope(error)) {
     return 'Facebook Login permissions are incorrectly configured. Please contact support.';
@@ -45,31 +52,35 @@ export function parseFacebookAuthError(error: unknown): string {
     );
   }
 
-  if (error instanceof FirebaseError) {
-    switch (error.code) {
-      case 'auth/popup-closed-by-user':
-        return 'Facebook sign-in was cancelled.';
-      case 'auth/cancelled-popup-request':
-        return 'Sign-in already in progress. Please wait and try again.';
-      case 'auth/popup-blocked':
-        return 'Popup was blocked. Allow popups for this site and try again.';
-      case 'auth/account-exists-with-different-credential':
-        return 'An account already exists with the same email using a different sign-in method.';
-      case 'auth/operation-not-allowed':
-        return 'Facebook sign-in is not enabled. Enable the Facebook provider in Firebase Console.';
-      case 'auth/unauthorized-domain':
-        return 'This domain is not authorized in Firebase Authentication settings.';
-      case 'auth/invalid-credential':
-      case 'auth/user-disabled':
-        return 'Invalid Facebook credentials. Try again or reconnect in Meta settings.';
-      default:
-        return error.message || 'Facebook sign-in failed.';
-    }
+  if (code === 'auth/unauthorized-domain') {
+    return unauthorizedDomainHint();
   }
 
-  if (error instanceof Error) {
-    return error.message;
+  switch (code) {
+    case 'auth/popup-closed-by-user':
+      return 'Facebook sign-in was cancelled.';
+    case 'auth/cancelled-popup-request':
+      return 'Sign-in already in progress. Please wait and try again.';
+    case 'auth/popup-blocked':
+      return 'Popup was blocked. Allow popups for this site and try again.';
+    case 'auth/account-exists-with-different-credential':
+      return 'An account already exists with the same email using a different sign-in method.';
+    case 'auth/operation-not-allowed':
+      return 'Facebook sign-in is not enabled. Enable the Facebook provider in Firebase Console.';
+    case 'auth/invalid-credential':
+    case 'auth/user-disabled':
+      return 'Invalid Facebook credentials. Try again or reconnect in Meta settings.';
+    case 'auth/network-request-failed':
+      return 'Network error during Facebook sign-in. Check your connection and retry.';
+    default:
+      break;
   }
 
-  return 'Facebook sign-in failed. Please try again.';
+  if (rawMessage && rawMessage !== 'Unknown auth error') {
+    return rawMessage;
+  }
+
+  return code
+    ? `Facebook sign-in failed (${code}). Check Firebase authorized domains and Meta OAuth settings.`
+    : 'Facebook sign-in failed. Please try again.';
 }

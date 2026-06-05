@@ -8,9 +8,12 @@ export interface MetaAccountOption {
   isSelected?: boolean;
 }
 
+export const META_STORAGE_KEY = 'bulk-ads-meta';
+
 interface MetaState {
   selectedAccountId: string | null;
   setSelectedAccountId: (id: string | null) => void;
+  reset: () => void;
 }
 
 export const useMetaStore = create<MetaState>()(
@@ -18,7 +21,8 @@ export const useMetaStore = create<MetaState>()(
     (set) => ({
       selectedAccountId: null,
       setSelectedAccountId: (id) => set({ selectedAccountId: id }),
+      reset: () => set({ selectedAccountId: null }),
     }),
-    { name: 'bulk-ads-meta' },
+    { name: META_STORAGE_KEY },
   ),
 );

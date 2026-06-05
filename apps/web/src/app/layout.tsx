@@ -6,8 +6,8 @@ import { Providers } from '@/components/providers';
 const inter = Inter({ subsets: ['latin'] });
 
 export const metadata: Metadata = {
-  title: 'Bulk Ads — Meta Ad Studio',
-  description: 'Bulk Meta ad creation for agencies',
+  title: 'Meta Ad Studio',
+  description: 'Bulk Meta ad creation for agencies and media buying teams',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
