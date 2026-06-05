@@ -13,7 +13,13 @@ export function Providers({ children }: { children: React.ReactNode }) {
     () =>
       new QueryClient({
         defaultOptions: {
-          queries: { staleTime: 0, retry: 1, refetchOnWindowFocus: true },
+          queries: {
+            staleTime: 30_000,
+            gcTime: 300_000,
+            retry: 1,
+            refetchOnWindowFocus: false,
+            placeholderData: (previousData: unknown) => previousData,
+          },
         },
       }),
   );

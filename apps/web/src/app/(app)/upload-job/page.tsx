@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { api } from '@/lib/api';
 import { isValidUrl, normalizeUrl } from '@/lib/url';
 import { useAuthStore } from '@/stores/auth-store';
+import { useMetaStore } from '@/stores/meta-store';
 import { useWizardStore, WIZARD_MAX_STEP } from '@/stores/wizard-store';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -44,6 +45,7 @@ export default function UploadJobPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const token = useAuthStore((s) => s.accessToken);
+  const filterAccountId = useMetaStore((s) => s.filterAccountId);
   const qc = useQueryClient();
   const w = useWizardStore();
 
@@ -71,9 +73,12 @@ export default function UploadJobPage() {
 
   useEffect(() => {
     if (!accounts?.length || w.metaAccountId) return;
-    const preferred = accounts.find((a) => a.isSelected) ?? accounts[0];
+    const preferred =
+      (filterAccountId && accounts.find((a) => a.id === filterAccountId)) ??
+      accounts.find((a) => a.isSelected) ??
+      accounts[0];
     if (preferred) w.setField('metaAccountId', preferred.id);
-  }, [accounts, w.metaAccountId, w]);
+  }, [accounts, w.metaAccountId, w, filterAccountId]);
 
   const selectedAccount = accounts?.find((a) => a.id === w.metaAccountId);
 

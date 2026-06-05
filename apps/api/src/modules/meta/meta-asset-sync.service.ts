@@ -120,7 +120,14 @@ export class MetaAssetSyncService implements OnModuleInit {
     let pages: Awaited<ReturnType<MetaApiService['getFacebookPages']>> = [];
     let businesses: Awaited<ReturnType<MetaApiService['getBusinesses']>> = [];
     try {
-      adAccounts = await this.metaApi.getAdAccounts(accessToken, credentials);
+      adAccounts = await this.syncAdAccountsFromApi(
+        userId,
+        facebookAccountId,
+        accessToken,
+        tokenExpiresAt,
+        facebookUserId,
+        credentials,
+      );
       pages = await this.metaApi.getFacebookPages(accessToken, credentials);
       businesses = await this.metaApi.getBusinesses(accessToken, credentials);
     } catch (err) {
@@ -132,85 +139,6 @@ export class MetaAssetSyncService implements OnModuleInit {
       }
     }
     let instagramCount = 0;
-
-    for (const ad of adAccounts) {
-      const metaAdAccountId = ad.id.replace(/^act_/, '');
-      const metaAd = await this.prisma.metaAdAccount.upsert({
-        where: {
-          facebookAccountId_metaAdAccountId: { facebookAccountId, metaAdAccountId },
-        },
-        update: {
-          name: ad.name,
-          accountStatus: ad.account_status ?? null,
-          syncedAt: new Date(),
-        },
-        create: {
-          facebookAccountId,
-          metaAdAccountId,
-          name: ad.name,
-          accountStatus: ad.account_status ?? null,
-          syncedAt: new Date(),
-        },
-      });
-
-      await this.prisma.metaAccount.upsert({
-        where: { userId_metaAccountId: { userId, metaAccountId: metaAdAccountId } },
-        update: {
-          accountName: ad.name,
-          accessToken: encrypted,
-          tokenExpiresAt,
-          isActive: true,
-          facebookAccountId,
-          metaAdAccountDbId: metaAd.id,
-          metaUserId: facebookUserId,
-        },
-        create: {
-          userId,
-          metaUserId: facebookUserId,
-          metaAccountId: metaAdAccountId,
-          accountName: ad.name,
-          accessToken: encrypted,
-          tokenExpiresAt,
-          facebookAccountId,
-          metaAdAccountDbId: metaAd.id,
-        },
-      });
-    }
-
-    const syncedMetaAccountIds = adAccounts.map((ad) => ad.id.replace(/^act_/, ''));
-
-    if (syncedMetaAccountIds.length > 0) {
-      await this.prisma.metaAccount.updateMany({
-        where: {
-          userId,
-          facebookAccountId,
-          isActive: true,
-          metaAccountId: { notIn: syncedMetaAccountIds },
-        },
-        data: { isActive: false },
-      });
-    }
-
-    const primaryFacebook = await this.prisma.facebookAccount.findFirst({
-      where: { userId, isPrimary: true },
-    });
-    if (primaryFacebook?.id === facebookAccountId) {
-      await this.prisma.metaAccount.updateMany({
-        where: {
-          userId,
-          isActive: true,
-          facebookAccountId: { not: facebookAccountId },
-        },
-        data: { isActive: false },
-      });
-    }
-
-    if (!isMockMeta()) {
-      await this.prisma.metaAccount.updateMany({
-        where: { userId, metaAccountId: 'demo-account' },
-        data: { isActive: false },
-      });
-    }
 
     for (const page of pages) {
       const savedPage = await this.prisma.facebookPage.upsert({
@@ -388,6 +316,107 @@ export class MetaAssetSyncService implements OnModuleInit {
       data: { isSelected: true },
     });
     return page;
+  }
+
+  /**
+   * Fetch ad accounts live from Meta Graph API, upsert DB ids for FK references,
+   * and deactivate any accounts Meta no longer returns (revoked/disabled access).
+   */
+  async syncAdAccountsFromApi(
+    userId: string,
+    facebookAccountId: string,
+    accessToken: string,
+    tokenExpiresAt: Date,
+    facebookUserId: string,
+    credentials?: Awaited<ReturnType<MetaAppCredentialsService['resolveForUser']>>,
+  ) {
+    const encrypted = this.encryption.encrypt(accessToken);
+    const creds = credentials ?? (await this.metaAppCredentials.resolveForUser(userId));
+    const remote = await this.metaApi.getAdAccounts(accessToken, creds);
+    const adAccounts = remote.filter(
+      (ad) => ad.account_status == null || ad.account_status === 1,
+    );
+
+    for (const ad of adAccounts) {
+      const metaAdAccountId = ad.id.replace(/^act_/, '');
+      const metaAd = await this.prisma.metaAdAccount.upsert({
+        where: {
+          facebookAccountId_metaAdAccountId: { facebookAccountId, metaAdAccountId },
+        },
+        update: {
+          name: ad.name,
+          accountStatus: ad.account_status ?? null,
+          syncedAt: new Date(),
+        },
+        create: {
+          facebookAccountId,
+          metaAdAccountId,
+          name: ad.name,
+          accountStatus: ad.account_status ?? null,
+          syncedAt: new Date(),
+        },
+      });
+
+      await this.prisma.metaAccount.upsert({
+        where: { userId_metaAccountId: { userId, metaAccountId: metaAdAccountId } },
+        update: {
+          accountName: ad.name,
+          accessToken: encrypted,
+          tokenExpiresAt,
+          isActive: true,
+          facebookAccountId,
+          metaAdAccountDbId: metaAd.id,
+          metaUserId: facebookUserId,
+        },
+        create: {
+          userId,
+          metaUserId: facebookUserId,
+          metaAccountId: metaAdAccountId,
+          accountName: ad.name,
+          accessToken: encrypted,
+          tokenExpiresAt,
+          facebookAccountId,
+          metaAdAccountDbId: metaAd.id,
+        },
+      });
+    }
+
+    const syncedMetaAccountIds = adAccounts.map((ad) => ad.id.replace(/^act_/, ''));
+
+    await this.prisma.metaAccount.updateMany({
+      where: {
+        userId,
+        facebookAccountId,
+        isActive: true,
+        ...(syncedMetaAccountIds.length > 0
+          ? { metaAccountId: { notIn: syncedMetaAccountIds } }
+          : {}),
+      },
+      data: { isActive: false },
+    });
+
+    const primaryFacebook = await this.prisma.facebookAccount.findFirst({
+      where: { userId, isPrimary: true },
+    });
+    if (primaryFacebook?.id === facebookAccountId) {
+      await this.prisma.metaAccount.updateMany({
+        where: {
+          userId,
+          isActive: true,
+          facebookAccountId: { not: facebookAccountId },
+        },
+        data: { isActive: false },
+      });
+    }
+
+    if (!isMockMeta()) {
+      await this.prisma.metaAccount.updateMany({
+        where: { userId, metaAccountId: 'demo-account' },
+        data: { isActive: false },
+      });
+    }
+
+    return adAccounts;
   }
 
   private async syncLegacyMetaAccounts(

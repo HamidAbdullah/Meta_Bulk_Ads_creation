@@ -1,18 +1,23 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useAuthStore } from '@/stores/auth-store';
+import { useAccountFilter } from '@/hooks/use-account-filter';
+import { queryKeys, withMetaAccountParam } from '@/lib/query-keys';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { StatusTabs } from '@/components/ui/status-tabs';
+import { EmptyState } from '@/components/ui/empty-state';
+import { Pagination, paginateSlice, totalPages } from '@/components/ui/pagination';
 import { DisplayStatusBadge } from '@/components/ads/display-status-badge';
 import { mapCampaignDisplayStatus, type StatusTabId } from '@bulk-ads/shared';
 import { Megaphone, Plus, RefreshCw, Search } from 'lucide-react';
+import { Select } from '@/components/ui/select';
 
 type CampaignRow = {
   id: string;
@@ -25,13 +30,18 @@ type CampaignRow = {
   _count: { adSets: number; uploadJobs: number };
 };
 
+type SortKey = 'newest' | 'oldest' | 'name';
+
+const PAGE_SIZE = 24;
+
 function filterCampaigns(
   items: CampaignRow[],
   tab: StatusTabId,
   search: string,
+  sort: SortKey,
 ): CampaignRow[] {
   const q = search.trim().toLowerCase();
-  return items.filter((c) => {
+  let result = items.filter((c) => {
     const display = mapCampaignDisplayStatus(c.status, c.source);
     if (tab !== 'all' && display !== tab) return false;
     if (q && !c.name.toLowerCase().includes(q) && !c.metaAccount.accountName?.toLowerCase().includes(q)) {
@@ -39,6 +49,10 @@ function filterCampaigns(
     }
     return true;
   });
+  if (sort === 'name') {
+    result = [...result].sort((a, b) => a.name.localeCompare(b.name));
+  }
+  return result;
 }
 
 function countByTab(items: CampaignRow[]): Partial<Record<StatusTabId, number>> {
@@ -52,26 +66,52 @@ function countByTab(items: CampaignRow[]): Partial<Record<StatusTabId, number>> 
 
 export default function CampaignsPage() {
   const token = useAuthStore((s) => s.accessToken);
+  const { filterAccountId, filterLabel } = useAccountFilter();
   const [tab, setTab] = useState<StatusTabId>('all');
   const [search, setSearch] = useState('');
+  const [sort, setSort] = useState<SortKey>('newest');
+  const [page, setPage] = useState(1);
 
-  const { data, isLoading, refetch, isFetching } = useQuery({
-    queryKey: ['platform-campaigns'],
-    queryFn: () => api.get<CampaignRow[]>('/campaigns', token),
+  useEffect(() => {
+    setPage(1);
+  }, [filterAccountId, tab, search, sort]);
+
+  const { data, isLoading, isFetching, refetch } = useQuery({
+    queryKey: queryKeys.campaigns(filterAccountId),
+    queryFn: () =>
+      api.get<CampaignRow[]>(withMetaAccountParam('/campaigns', filterAccountId), token),
+    enabled: Boolean(token),
+    staleTime: 30_000,
   });
 
-  const counts = useMemo(() => countByTab(data ?? []), [data]);
-  const filtered = useMemo(() => filterCampaigns(data ?? [], tab, search), [data, tab, search]);
+  const sortedData = useMemo(() => {
+    const items = data ?? [];
+    if (sort === 'oldest') return [...items].reverse();
+    return items;
+  }, [data, sort]);
+
+  const counts = useMemo(() => countByTab(sortedData), [sortedData]);
+  const filtered = useMemo(
+    () => filterCampaigns(sortedData, tab, search, sort),
+    [sortedData, tab, search, sort],
+  );
+  const pages = totalPages(filtered.length, PAGE_SIZE);
+  const paged = useMemo(
+    () => paginateSlice(filtered, page, PAGE_SIZE),
+    [filtered, page],
+  );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 animate-in fade-in duration-200">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-3xl font-bold tracking-tight flex items-center gap-2">
             <Megaphone className="h-8 w-8 text-[#1877F2]" />
             Campaigns
           </h1>
-          <p className="text-muted-foreground mt-1">Filter by Active, Paused, or Drafts</p>
+          <p className="text-muted-foreground mt-1 text-sm">
+            {filterAccountId ? filterLabel : 'All ad accounts'} · {filtered.length} shown
+          </p>
         </div>
         <div className="flex gap-2">
           <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching}>
@@ -81,22 +121,33 @@ export default function CampaignsPage() {
           <Button asChild className="bg-[#1877F2] hover:bg-[#166fe0]">
             <Link href="/campaigns/new">
               <Plus className="h-4 w-4 mr-2" />
-              Campaign builder
+              Create campaign
             </Link>
           </Button>
         </div>
       </div>
 
-      <div className="flex flex-col sm:flex-row gap-4 sm:items-center sm:justify-between">
+      <div className="flex flex-col lg:flex-row gap-4 lg:items-center lg:justify-between">
         <StatusTabs value={tab} onChange={setTab} counts={counts} />
-        <div className="relative w-full sm:max-w-xs">
-          <Search className="absolute left-3 top-1/2 -h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            placeholder="Search campaigns..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="pl-9"
-          />
+        <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
+          <div className="relative w-full sm:w-56">
+            <Search className="absolute left-3 top-1/2 -h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              placeholder="Search campaigns…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="pl-9 h-10"
+            />
+          </div>
+          <Select
+            value={sort}
+            onChange={(e) => setSort(e.target.value as SortKey)}
+            className="w-full sm:w-36 h-10"
+          >
+            <option value="newest">Newest</option>
+            <option value="oldest">Oldest</option>
+            <option value="name">Name</option>
+          </Select>
         </div>
       </div>
 
@@ -107,28 +158,28 @@ export default function CampaignsPage() {
           ))}
         </div>
       ) : !data?.length ? (
-        <Card className="border-dashed">
-          <CardContent className="py-16 text-center">
-            <p className="text-muted-foreground mb-4">No campaigns yet.</p>
-            <Button asChild variant="outline">
-              <Link href="/meta-assets">Connect Meta account</Link>
-            </Button>
-          </CardContent>
-        </Card>
+        <EmptyState
+          icon={Megaphone}
+          title="No campaigns yet"
+          description="Connect Meta and sync ad accounts, then create or import campaigns."
+          actionLabel="Connect Meta"
+          actionHref="/meta-assets"
+        />
       ) : filtered.length === 0 ? (
-        <Card>
-          <CardContent className="py-12 text-center text-muted-foreground text-sm">
-            No campaigns match this filter. Try another tab or clear search.
-          </CardContent>
-        </Card>
+        <EmptyState
+          icon={Search}
+          title="No campaigns match"
+          description="Try a different status tab, search term, or select another ad account."
+        />
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {filtered.map((c) => {
+        <>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {paged.map((c) => {
             const display = mapCampaignDisplayStatus(c.status, c.source);
             return (
               <Card
                 key={c.id}
-                className="border-border/60 hover:border-[#1877F2]/30 hover:shadow-md transition-all group"
+                className="border-border/60 hover:border-[#1877F2]/30 hover:shadow-lg transition-all duration-200 group"
               >
                 <CardHeader className="pb-2">
                   <div className="flex items-start justify-between gap-2">
@@ -143,23 +194,28 @@ export default function CampaignsPage() {
                 </CardHeader>
                 <CardContent className="space-y-3 text-sm">
                   <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
-                    <span className="rounded-md bg-muted px-2 py-0.5">{c.source}</span>
                     {c.objective && (
                       <span className="rounded-md bg-muted px-2 py-0.5 truncate max-w-full">
                         {c.objective.replace('OUTCOME_', '')}
                       </span>
                     )}
                   </div>
-                  <div className="flex justify-between text-muted-foreground">
+                  <div className="flex justify-between text-muted-foreground text-xs">
                     <span>{c._count.adSets} ad sets</span>
-                    <span>{c._count.uploadJobs} jobs</span>
+                    <span>{c._count.uploadJobs} upload jobs</span>
                   </div>
-                  <p className="text-[10px] text-muted-foreground font-mono">Meta: {c.status}</p>
                 </CardContent>
               </Card>
             );
           })}
-        </div>
+          </div>
+          <Pagination
+            page={page}
+            totalPages={pages}
+            onPageChange={setPage}
+            disabled={isFetching}
+          />
+        </>
       )}
     </div>
   );

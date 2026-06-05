@@ -1,10 +1,12 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useAuthStore } from '@/stores/auth-store';
+import { useAccountFilter } from '@/hooks/use-account-filter';
+import { queryKeys, withMetaAccountParam } from '@/lib/query-keys';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -13,6 +15,8 @@ import { DisplayStatusBadge } from '@/components/ads/display-status-badge';
 import { formatCtaLabel, mapCreativeDisplayStatus, type StatusTabId } from '@bulk-ads/shared';
 import { ImageIcon, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { EmptyState } from '@/components/ui/empty-state';
+import { Pagination, totalPages } from '@/components/ui/pagination';
 
 type CreativeRow = {
   id: string;
@@ -78,29 +82,41 @@ const ASSET_LABELS: Record<string, string> = {
 
 export default function CreativesPage() {
   const token = useAuthStore((s) => s.accessToken);
+  const { filterAccountId, filterLabel } = useAccountFilter();
   const [tab, setTab] = useState<StatusTabId>('all');
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
 
-  const { data, isLoading } = useQuery({
-    queryKey: ['creatives'],
+  useEffect(() => {
+    setPage(1);
+  }, [filterAccountId, tab, search]);
+
+  const { data, isLoading, isFetching } = useQuery({
+    queryKey: queryKeys.creatives(filterAccountId, page),
     queryFn: () =>
-      api.get<{ items: CreativeRow[]; total: number }>('/creatives?limit=200', token),
+      api.get<{ items: CreativeRow[]; total: number }>(
+        withMetaAccountParam('/creatives', filterAccountId, { limit: 50, page }),
+        token,
+      ),
+    enabled: Boolean(token),
+    staleTime: 30_000,
   });
 
   const items = data?.items ?? [];
+  const pages = totalPages(data?.total ?? 0, 50);
   const counts = useMemo(() => countByTab(items), [items]);
   const filtered = useMemo(() => filterCreatives(items, tab, search), [items, tab, search]);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 animate-in fade-in duration-200">
       <div>
         <h1 className="text-3xl font-bold tracking-tight flex items-center gap-2">
           <ImageIcon className="h-8 w-8 text-[#1877F2]" />
           Creatives
         </h1>
-        <p className="text-muted-foreground mt-1">
-          {data?.total ?? 0} creative groups · Active, Paused, or Drafts
-        </p>
+          <p className="text-muted-foreground mt-1 text-sm">
+            {filterAccountId ? filterLabel : 'All ad accounts'} · {data?.total ?? 0} creative groups
+          </p>
       </div>
 
       <div className="flex flex-col sm:flex-row gap-4 sm:items-center sm:justify-between">
@@ -123,23 +139,23 @@ export default function CreativesPage() {
           ))}
         </div>
       ) : !items.length ? (
-        <Card className="border-dashed">
-          <CardContent className="py-16 text-center">
-            <p className="text-muted-foreground mb-4">No creatives yet.</p>
-            <Button asChild className="bg-[#1877F2] hover:bg-[#166fe0]">
-              <Link href="/upload-job?fresh=1">Start bulk upload</Link>
-            </Button>
-          </CardContent>
-        </Card>
+        <EmptyState
+          icon={ImageIcon}
+          title="No creatives yet"
+          description="Upload a bulk job to generate ad creatives for your campaigns."
+          actionLabel="Start bulk upload"
+          actionHref="/upload-job?fresh=1"
+        />
       ) : filtered.length === 0 ? (
-        <Card>
-          <CardContent className="py-12 text-center text-muted-foreground text-sm">
-            No creatives match this filter.
-          </CardContent>
-        </Card>
+        <EmptyState
+          icon={Search}
+          title="No creatives match"
+          description="Try another filter or search term."
+        />
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {filtered.map((c) => {
+        <>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {filtered.map((c) => {
             const display = mapCreativeDisplayStatus({
               creativeStatus: c.status,
               metaAdStatus: c.metaAd?.status,
@@ -187,7 +203,14 @@ export default function CreativesPage() {
               </Card>
             );
           })}
-        </div>
+          </div>
+          <Pagination
+            page={page}
+            totalPages={pages}
+            onPageChange={setPage}
+            disabled={isFetching}
+          />
+        </>
       )}
     </div>
   );

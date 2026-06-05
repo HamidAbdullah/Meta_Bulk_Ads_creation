@@ -53,12 +53,26 @@ export class JobsService {
     return job;
   }
 
-  async findAll(userId: string, roleName: string, query: { status?: JobStatus; page?: number; limit?: number }) {
+  async findAll(
+    userId: string,
+    roleName: string,
+    query: { status?: JobStatus; page?: number; limit?: number; metaAccountId?: string; search?: string },
+  ) {
     const page = Math.max(1, Number(query.page) || 1);
     const limit = Math.min(Math.max(1, Number(query.limit) || 20), 100);
     const skip = (page - 1) * limit;
-    const where = roleName === 'ADMIN' ? {} : { userId };
+    const where: Record<string, unknown> = roleName === 'ADMIN' ? {} : { userId };
     if (query.status) Object.assign(where, { status: query.status });
+    if (query.metaAccountId) Object.assign(where, { metaAccountId: query.metaAccountId });
+    if (query.search?.trim()) {
+      Object.assign(where, {
+        OR: [
+          { name: { contains: query.search.trim() } },
+          { campaign: { name: { contains: query.search.trim() } } },
+          { metaAccount: { accountName: { contains: query.search.trim() } } },
+        ],
+      });
+    }
 
     const [items, total] = await Promise.all([
       this.prisma.uploadJob.findMany({

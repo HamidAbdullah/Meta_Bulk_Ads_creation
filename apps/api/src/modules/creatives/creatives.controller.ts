@@ -18,7 +18,8 @@ export class CreativesController {
     @CurrentUser() user: AuthUser,
     @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
     @Query('limit', new DefaultValuePipe(50), ParseIntPipe) limit: number,
+    @Query('metaAccountId') metaAccountId?: string,
   ) {
-    return this.creatives.list(user.id, user.roleName, page, limit);
+    return this.creatives.list(user.id, user.roleName, page, limit, metaAccountId);
   }
 }

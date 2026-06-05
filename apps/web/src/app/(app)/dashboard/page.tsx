@@ -23,13 +23,16 @@ import {
   Zap,
   Activity,
 } from 'lucide-react';
-import { api } from '@/lib/api';
-import { useAuthStore } from '@/stores/auth-store';
+import { useAccountFilter } from '@/hooks/use-account-filter';
+import { queryKeys, withMetaAccountParam } from '@/lib/query-keys';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { EmptyState } from '@/components/ui/empty-state';
+import { api } from '@/lib/api';
+import { useAuthStore } from '@/stores/auth-store';
 
 type DashboardData = {
   totalJobs: number;
@@ -73,9 +76,13 @@ function statusVariant(status: string): 'success' | 'warning' | 'destructive' | 
 
 export default function DashboardPage() {
   const token = useAuthStore((s) => s.accessToken);
-  const { data, isLoading } = useQuery({
-    queryKey: ['dashboard'],
-    queryFn: () => api.get<DashboardData>('/metrics/dashboard', token),
+  const { filterAccountId, filterLabel } = useAccountFilter();
+  const { data, isLoading, isFetching } = useQuery({
+    queryKey: queryKeys.dashboard(filterAccountId),
+    queryFn: () =>
+      api.get<DashboardData>(withMetaAccountParam('/metrics/dashboard', filterAccountId), token),
+    enabled: Boolean(token),
+    staleTime: 30_000,
   });
 
   const stats = [
@@ -93,11 +100,14 @@ export default function DashboardPage() {
   ];
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-8 animate-in fade-in duration-200">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Dashboard</h1>
-          <p className="text-muted-foreground mt-1">Your Meta ad operations at a glance</p>
+          <p className="text-muted-foreground mt-1">
+            {filterAccountId ? filterLabel : 'All ad accounts'}
+            {isFetching && !isLoading ? ' · Updating…' : ''}
+          </p>
         </div>
         <div className="flex flex-wrap gap-2">
           <Button asChild variant="outline" size="sm">
@@ -227,13 +237,14 @@ export default function DashboardPage() {
               ))}
             </div>
           ) : !data?.recentActivity?.length ? (
-            <div className="text-center py-12 text-muted-foreground">
-              <Upload className="h-10 w-10 mx-auto mb-3 opacity-40" />
-              <p className="text-sm">No upload jobs yet.</p>
-              <Button asChild className="mt-4" size="sm">
-                <Link href="/upload-job">Start bulk upload</Link>
-              </Button>
-            </div>
+            <EmptyState
+              icon={Upload}
+              title="No upload jobs yet"
+              description="Start a bulk upload to create ads from your creatives."
+              actionLabel="Start bulk upload"
+              actionHref="/upload-job"
+              className="py-10 border-none bg-transparent"
+            />
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">

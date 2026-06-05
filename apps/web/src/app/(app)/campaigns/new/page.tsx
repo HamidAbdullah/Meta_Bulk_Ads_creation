@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useForm } from 'react-hook-form';
@@ -20,6 +20,7 @@ import {
 import { ADSET_BUDGET_SHARING_OPTIONS } from '@/lib/campaign-ui';
 import { api } from '@/lib/api';
 import { useAuthStore } from '@/stores/auth-store';
+import { useMetaStore } from '@/stores/meta-store';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -55,13 +56,17 @@ type FormValues = z.infer<typeof schema>;
 export default function CampaignBuilderPage() {
   const router = useRouter();
   const token = useAuthStore((s) => s.accessToken);
+  const filterAccountId = useMetaStore((s) => s.filterAccountId);
   const qc = useQueryClient();
   const [error, setError] = useState('');
 
   const { data: accounts } = useQuery({
     queryKey: ['meta-accounts'],
     queryFn: () =>
-      api.get<{ id: string; accountName: string; metaAccountId: string }[]>('/meta/accounts', token),
+      api.get<{ id: string; accountName: string; metaAccountId: string; isSelected?: boolean }[]>(
+        '/meta/accounts',
+        token,
+      ),
   });
 
   const form = useForm<FormValues>({
@@ -85,6 +90,15 @@ export default function CampaignBuilderPage() {
   const metaAccountId = form.watch('metaAccountId');
   const createAdSet = form.watch('createAdSet');
   const budgetStrategy = form.watch('budgetStrategy');
+
+  useEffect(() => {
+    if (!accounts?.length || metaAccountId) return;
+    const preferred =
+      (filterAccountId && accounts.find((a) => a.id === filterAccountId)) ??
+      accounts.find((a) => a.isSelected) ??
+      accounts[0];
+    if (preferred) form.setValue('metaAccountId', preferred.id);
+  }, [accounts, filterAccountId, form, metaAccountId]);
 
   const { data: pixels } = useQuery({
     queryKey: ['pixels', metaAccountId],
@@ -244,8 +258,7 @@ export default function CampaignBuilderPage() {
                 <div>
                   <Label className="text-base">Ad set budget sharing</Label>
                   <p className="text-xs text-muted-foreground mt-1">
-                    Meta requires this when using ad set budgets (ABO). Maps to{' '}
-                    <code className="text-[10px]">is_adset_budget_sharing_enabled</code>.
+                    Choose whether ad sets can share budget with each other when using ad set budgets (ABO).
                   </p>
                 </div>
                 <div className="grid gap-2 sm:grid-cols-2">

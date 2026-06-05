@@ -5,8 +5,15 @@ import { PrismaService } from '../../prisma/prisma.service';
 export class CreativesService {
   constructor(private prisma: PrismaService) {}
 
-  async list(userId: string, roleName: string, page = 1, limit = 50) {
-    const jobWhere = roleName === 'ADMIN' ? {} : { userId };
+  async list(
+    userId: string,
+    roleName: string,
+    page = 1,
+    limit = 50,
+    metaAccountId?: string,
+  ) {
+    const jobWhere: Record<string, unknown> = roleName === 'ADMIN' ? {} : { userId };
+    if (metaAccountId) jobWhere.metaAccountId = metaAccountId;
     const pageNum = Math.max(1, Number(page) || 1);
     const limitNum = Math.min(Math.max(1, Number(limit) || 50), 200);
     const skip = (pageNum - 1) * limitNum;

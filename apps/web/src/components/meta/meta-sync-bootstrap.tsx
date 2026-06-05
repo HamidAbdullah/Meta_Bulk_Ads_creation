@@ -4,7 +4,6 @@ import { useEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useAuthStore } from '@/stores/auth-store';
-import { useMetaStore } from '@/stores/meta-store';
 
 type MetaAccountRow = {
   id: string;
@@ -30,13 +29,14 @@ const META_QUERY_KEYS = [
   'meta-businesses',
   'dashboard',
   'campaigns',
+  'jobs',
+  'creatives',
 ] as const;
 
 /** Re-sync Meta ad accounts from Facebook on every authenticated app open. */
 export function MetaSyncBootstrap() {
   const accessToken = useAuthStore((s) => s.accessToken);
   const setFacebook = useAuthStore((s) => s.setFacebook);
-  const setSelectedAccountId = useMetaStore((s) => s.setSelectedAccountId);
   const qc = useQueryClient();
   const ranForToken = useRef<string | null>(null);
 
@@ -52,17 +52,10 @@ export function MetaSyncBootstrap() {
       }
 
       try {
-        const [accounts, fbAccounts] = await Promise.all([
+        const [, fbAccounts] = await Promise.all([
           api.get<MetaAccountRow[]>('/meta/accounts', accessToken),
           api.get<FacebookAccountRow[]>('/meta/facebook-accounts', accessToken),
         ]);
-
-        const selected = accounts.find((a) => a.isSelected) ?? accounts[0];
-        if (selected) {
-          setSelectedAccountId(selected.id);
-        } else {
-          setSelectedAccountId(null);
-        }
 
         const primaryFb = fbAccounts.find((a) => a.isPrimary) ?? fbAccounts[0];
         if (primaryFb) {
@@ -83,7 +76,7 @@ export function MetaSyncBootstrap() {
     };
 
     void sync();
-  }, [accessToken, qc, setFacebook, setSelectedAccountId]);
+  }, [accessToken, qc, setFacebook]);
 
   return null;
 }

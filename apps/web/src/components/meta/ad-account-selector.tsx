@@ -32,7 +32,7 @@ export function AdAccountSelector({
   className,
 }: AdAccountSelectorProps) {
   const token = useAuthStore((s) => s.accessToken);
-  const setSelected = useMetaStore((s) => s.setSelectedAccountId);
+  const setSelected = useMetaStore((s) => s.setFilterAccountId);
   const qc = useQueryClient();
 
   const selectMutation = useMutation({
@@ -73,7 +73,7 @@ export function AdAccountSelector({
           Connected ad accounts
         </h3>
         <p className="text-xs text-muted-foreground mt-1">
-          Select which ad account to use for campaigns and bulk uploads. Only your accounts are shown.
+          Live from Meta — only ad accounts your Facebook login can access right now.
         </p>
       </div>
       <ul className="space-y-2">

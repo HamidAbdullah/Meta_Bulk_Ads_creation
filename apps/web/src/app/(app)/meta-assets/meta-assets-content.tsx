@@ -69,6 +69,7 @@ export default function MetaAssetsContent() {
         Array<{ id: string; accountName: string | null; metaAccountId: string; isSelected?: boolean }>
       >('/meta/accounts', authToken),
     enabled: Boolean(authToken),
+    staleTime: 0,
   });
 
   const { data: pages = [] } = useQuery({

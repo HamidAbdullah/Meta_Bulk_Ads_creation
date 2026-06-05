@@ -1,4 +1,4 @@
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, Query } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { MetricsService } from './metrics.service';
 import { CurrentUser, AuthUser } from '../../common/decorators/current-user.decorator';
@@ -14,7 +14,10 @@ export class MetricsController {
   @Get('dashboard')
   @RequirePermissions(PERMISSIONS.METRICS_READ)
   @ApiOperation({ summary: 'Dashboard metrics and charts' })
-  dashboard(@CurrentUser() user: AuthUser) {
-    return this.metricsService.getDashboard(user.id, user.roleName);
+  dashboard(
+    @CurrentUser() user: AuthUser,
+    @Query('metaAccountId') metaAccountId?: string,
+  ) {
+    return this.metricsService.getDashboard(user.id, user.roleName, metaAccountId);
   }
 }

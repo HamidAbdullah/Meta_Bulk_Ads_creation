@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { FacebookTokenStatus } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -12,6 +12,8 @@ import { MetaAppCredentialsService } from './meta-app-credentials.service';
 
 @Injectable()
 export class MetaService {
+  private readonly logger = new Logger(MetaService.name);
+
   constructor(
     private prisma: PrismaService,
     private metaApi: MetaApiService,
@@ -271,13 +273,29 @@ export class MetaService {
   async listAccounts(userId: string) {
     const facebook = await this.getPrimaryFacebookAccount(userId);
     if (facebook?.tokenStatus === FacebookTokenStatus.ACTIVE) {
+      try {
+        const token = this.encryption.decrypt(facebook.accessTokenEncrypted);
+        const expiresAt =
+          facebook.tokenExpiresAt ?? new Date(Date.now() + 60 * 24 * 60 * 60 * 1000);
+        await this.assetSync.syncAdAccountsFromApi(
+          userId,
+          facebook.id,
+          token,
+          expiresAt,
+          facebook.facebookUserId,
+        );
+      } catch (err) {
+        this.logger.warn(
+          { userId, err: (err as Error).message },
+          'Live Meta ad account fetch failed; returning last synced list',
+        );
+      }
       return this.listAccountsFromDb(userId);
     }
 
     if (this.isSystemTokenMode()) {
       try {
-        const synced = await this.syncSystemMetaAccounts(userId);
-        if (synced.length) return synced;
+        await this.syncSystemMetaAccounts(userId);
       } catch (err) {
         const msg = (err as Error).message;
         if (!msg.includes('appsecret_proof') && !msg.includes('Invalid Client')) {
@@ -423,22 +441,26 @@ export class MetaService {
     });
   }
 
-  /** Import every ad account the system user token can access (shown in UI dropdown). */
+  /** Import ad accounts the system user token can access — always refreshed from Meta API. */
   async syncSystemMetaAccounts(userId: string) {
     const systemToken = this.getSystemAccessToken();
     if (!systemToken) return [];
 
     const credentials = this.metaAppCredentials.resolveFromEnv();
     const remoteAccounts = await this.metaApi.getAdAccounts(systemToken, credentials);
+    const activeRemote = remoteAccounts.filter(
+      (ad) => ad.account_status == null || ad.account_status === 1,
+    );
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       select: { selectedMetaAccountId: true },
     });
-    const results = [];
+    const syncedIds: string[] = [];
 
-    for (const remote of remoteAccounts) {
+    for (const remote of activeRemote) {
       const metaAccountId = remote.id.replace(/^act_/, '');
-      const record = await this.prisma.metaAccount.upsert({
+      syncedIds.push(metaAccountId);
+      await this.prisma.metaAccount.upsert({
         where: { userId_metaAccountId: { userId, metaAccountId } },
         update: {
           accessToken: this.encryption.encrypt(systemToken),
@@ -454,18 +476,31 @@ export class MetaService {
           accessToken: this.encryption.encrypt(systemToken),
           tokenExpiresAt: null,
         },
-        select: {
-          id: true,
-          metaAccountId: true,
-          accountName: true,
-          tokenExpiresAt: true,
-          createdAt: true,
-        },
       });
-      results.push({ ...record, isSelected: record.id === user?.selectedMetaAccountId });
     }
 
-    return results.sort((a, b) => (a.accountName ?? '').localeCompare(b.accountName ?? ''));
+    await this.prisma.metaAccount.updateMany({
+      where: {
+        userId,
+        isActive: true,
+        ...(syncedIds.length > 0 ? { metaAccountId: { notIn: syncedIds } } : {}),
+      },
+      data: { isActive: false },
+    });
+
+    if (user?.selectedMetaAccountId) {
+      const stillActive = await this.prisma.metaAccount.findFirst({
+        where: { id: user.selectedMetaAccountId, userId, isActive: true },
+      });
+      if (!stillActive) {
+        await this.prisma.user.update({
+          where: { id: userId },
+          data: { selectedMetaAccountId: null },
+        });
+      }
+    }
+
+    return this.listAccountsFromDb(userId);
   }
 
   async listCampaigns(userId: string, metaAccountDbId: string) {

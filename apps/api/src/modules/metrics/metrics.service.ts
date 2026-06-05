@@ -6,11 +6,15 @@ import { PrismaService } from '../../prisma/prisma.service';
 export class MetricsService {
   constructor(private prisma: PrismaService) {}
 
-  async getDashboard(userId: string, roleName: string) {
-    const where = roleName === 'ADMIN' ? {} : { userId };
+  async getDashboard(userId: string, roleName: string, metaAccountId?: string) {
+    const where: Record<string, unknown> = roleName === 'ADMIN' ? {} : { userId };
+    if (metaAccountId) where.metaAccountId = metaAccountId;
 
-    const accountWhere = roleName === 'ADMIN' ? {} : { userId };
-    const fbWhere = roleName === 'ADMIN' ? {} : { userId };
+    const accountWhere: Record<string, unknown> =
+      roleName === 'ADMIN' ? {} : { userId };
+    if (metaAccountId) accountWhere.id = metaAccountId;
+
+    const fbWhere: Record<string, unknown> = roleName === 'ADMIN' ? {} : { userId };
     const [total, active, completed, failed, adsSum, totalCampaigns, totalAdSets, recentJobs, connectedAccounts, adAccounts, activeFacebookConnections] =
       await Promise.all([
       this.prisma.uploadJob.count({ where }),
