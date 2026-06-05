@@ -16,7 +16,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { api } from '@/lib/api';
-import { useAuthStore } from '@/stores/auth-store';
+import { useAuthStore, type AuthUser } from '@/stores/auth-store';
 import { isFirebaseConfigured } from '@/lib/firebase/config';
 import { signInWithFacebookPopup, FacebookAuthError } from '@/lib/firebase/facebook-auth';
 import { authenticateWithBackend } from '@/lib/auth/facebook-session';
@@ -91,7 +91,7 @@ function LoginFormInner() {
       const res = await api.post<{
         accessToken: string;
         refreshToken: string;
-        user: { id: string; email: string; roleName: string; permissions: string[] };
+        user: AuthUser;
       }>('/auth/login', data);
       setAuth(res);
       try {

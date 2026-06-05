@@ -1,16 +1,12 @@
 import { api } from '@/lib/api';
+import type { AuthUser } from '@/stores/auth-store';
 import type { FacebookSignInResult } from '@/lib/firebase/facebook-auth';
 
 export interface AppAuthResponse {
   accessToken: string;
   refreshToken: string;
   expiresIn: string;
-  user: {
-    id: string;
-    email: string;
-    roleName: string;
-    permissions: string[];
-  };
+  user: AuthUser;
   connected: boolean;
   facebook: {
     id: string;

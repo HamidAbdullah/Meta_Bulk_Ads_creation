@@ -20,6 +20,6 @@ export class CreativesController {
     @Query('limit', new DefaultValuePipe(50), ParseIntPipe) limit: number,
     @Query('metaAccountId') metaAccountId?: string,
   ) {
-    return this.creatives.list(user.id, user.roleName, page, limit, metaAccountId);
+    return this.creatives.list(user, page, limit, metaAccountId);
   }
 }

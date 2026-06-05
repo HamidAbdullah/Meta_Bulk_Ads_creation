@@ -11,6 +11,8 @@ import { FacebookAuthService } from './facebook-auth.service';
 import { FirebaseIdTokenService } from './firebase-id-token.service';
 import { FacebookTokenValidationService } from './facebook-token-validation.service';
 
+import { AuthTokenService } from './auth-token.service';
+
 @Module({
   imports: [
     PassportModule.register({ defaultStrategy: 'jwt' }),
@@ -27,11 +29,12 @@ import { FacebookTokenValidationService } from './facebook-token-validation.serv
   controllers: [AuthController],
   providers: [
     AuthService,
+    AuthTokenService,
     JwtStrategy,
     FacebookAuthService,
     FirebaseIdTokenService,
     FacebookTokenValidationService,
   ],
-  exports: [AuthService, JwtModule, FacebookAuthService],
+  exports: [AuthService, AuthTokenService, JwtModule, FacebookAuthService],
 })
 export class AuthModule {}

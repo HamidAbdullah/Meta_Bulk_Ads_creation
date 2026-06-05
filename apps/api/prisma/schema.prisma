@@ -99,26 +99,115 @@ enum FacebookTokenStatus {
   REVOKED
 }
 
-model User {
-  id                    String     @id @default(uuid())
-  email                 String     @unique
-  passwordHash          String     @map("password_hash")
-  firstName             String?    @map("first_name")
-  lastName              String?    @map("last_name")
-  status                UserStatus @default(ACTIVE)
-  roleId                String     @map("role_id")
-  role                  Role       @relation(fields: [roleId], references: [id])
-  selectedMetaAccountId String?    @map("selected_meta_account_id")
-  selectedMetaAccount   MetaAccount? @relation("SelectedMetaAccount", fields: [selectedMetaAccountId], references: [id], onDelete: SetNull)
-  refreshTokens         RefreshToken[]
-  facebookAccounts      FacebookAccount[]
-  metaAppSettings       UserMetaAppSettings?
+enum OrganizationRole {
+  OWNER
+  ADMIN
+  MEMBER
+  VIEWER
+}
+
+enum SubscriptionPlan {
+  FREE
+  STARTER
+  PRO
+  AGENCY
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  TRIALING
+  PAST_DUE
+  CANCELED
+  INCOMPLETE
+}
+
+model Organization {
+  id                    String               @id @default(uuid())
+  name                  String
+  slug                  String?              @unique
+  selectedMetaAccountId String?              @map("selected_meta_account_id")
+  selectedMetaAccount   MetaAccount?         @relation("OrgSelectedMetaAccount", fields: [selectedMetaAccountId], references: [id], onDelete: SetNull)
+  members               OrganizationMember[]
+  subscription          Subscription?
+  usageRecords          UsageRecord[]
   metaAccounts          MetaAccount[]
+  facebookAccounts      FacebookAccount[]
   metaBusinesses        MetaBusiness[]
+  campaigns             Campaign[]
   uploadJobs            UploadJob[]
-  auditLogs             AuditLog[]
-  createdAt             DateTime   @default(now()) @map("created_at")
-  updatedAt             DateTime   @updatedAt @map("updated_at")
+  creativeGroups        CreativeGroup[]
+  createdAt             DateTime             @default(now()) @map("created_at")
+  updatedAt             DateTime             @updatedAt @map("updated_at")
+
+  @@map("organizations")
+}
+
+model OrganizationMember {
+  id             String           @id @default(uuid())
+  organizationId String           @map("organization_id")
+  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  userId         String           @map("user_id")
+  user           User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role           OrganizationRole @default(MEMBER)
+  isDefault      Boolean          @default(false) @map("is_default")
+  createdAt      DateTime         @default(now()) @map("created_at")
+  updatedAt      DateTime         @updatedAt @map("updated_at")
+
+  @@unique([organizationId, userId])
+  @@index([userId])
+  @@map("organization_members")
+}
+
+model Subscription {
+  id                   String             @id @default(uuid())
+  organizationId       String             @unique @map("organization_id")
+  organization         Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  plan                 SubscriptionPlan   @default(FREE)
+  status               SubscriptionStatus @default(ACTIVE)
+  stripeCustomerId     String?            @map("stripe_customer_id")
+  stripeSubscriptionId String?            @map("stripe_subscription_id")
+  currentPeriodStart   DateTime?          @map("current_period_start")
+  currentPeriodEnd     DateTime?          @map("current_period_end")
+  createdAt            DateTime           @default(now()) @map("created_at")
+  updatedAt            DateTime           @updatedAt @map("updated_at")
+
+  @@map("subscriptions")
+}
+
+model UsageRecord {
+  id               String       @id @default(uuid())
+  organizationId   String       @map("organization_id")
+  organization     Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  period           String
+  creativesCreated Int          @default(0) @map("creatives_created")
+  jobsCreated      Int          @default(0) @map("jobs_created")
+  adsCreated       Int          @default(0) @map("ads_created")
+  createdAt        DateTime     @default(now()) @map("created_at")
+  updatedAt        DateTime     @updatedAt @map("updated_at")
+
+  @@unique([organizationId, period])
+  @@map("usage_records")
+}
+
+model User {
+  id               String               @id @default(uuid())
+  email            String               @unique
+  passwordHash     String               @map("password_hash")
+  firstName        String?              @map("first_name")
+  lastName         String?              @map("last_name")
+  status           UserStatus           @default(ACTIVE)
+  roleId           String               @map("role_id")
+  role             Role                 @relation(fields: [roleId], references: [id])
+  refreshTokens    RefreshToken[]
+  organizationMembers OrganizationMember[]
+  facebookAccounts FacebookAccount[]
+  metaAppSettings  UserMetaAppSettings?
+  metaAccounts     MetaAccount[]
+  metaBusinesses   MetaBusiness[]
+  uploadJobs       UploadJob[]
+  auditLogs        AuditLog[]
+  createdAt        DateTime             @default(now()) @map("created_at")
+  updatedAt        DateTime             @updatedAt @map("updated_at")
 
   @@map("users")
 }
@@ -181,6 +270,8 @@ model UserMetaAppSettings {
 
 model FacebookAccount {
   id                    String              @id @default(uuid())
+  organizationId        String?             @map("organization_id")
+  organization          Organization?       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   userId                String              @map("user_id")
   user                  User                @relation(fields: [userId], references: [id], onDelete: Cascade)
   facebookUserId        String              @map("facebook_user_id")
@@ -201,7 +292,8 @@ model FacebookAccount {
   createdAt             DateTime            @default(now()) @map("created_at")
   updatedAt             DateTime            @updatedAt @map("updated_at")
 
-  @@unique([userId, facebookUserId])
+  @@unique([organizationId, facebookUserId])
+  @@index([userId])
   @@map("facebook_accounts")
 }
 
@@ -260,6 +352,8 @@ model InstagramAccount {
 
 model MetaBusiness {
   id                String          @id @default(uuid())
+  organizationId    String?         @map("organization_id")
+  organization      Organization?   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   userId            String          @map("user_id")
   user              User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   facebookAccountId String          @map("facebook_account_id")
@@ -276,6 +370,8 @@ model MetaBusiness {
 
 model MetaAccount {
   id                String           @id @default(uuid())
+  organizationId    String?          @map("organization_id")
+  organization      Organization?    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   userId            String           @map("user_id")
   user              User             @relation(fields: [userId], references: [id], onDelete: Cascade)
   facebookAccountId String?          @map("facebook_account_id")
@@ -288,18 +384,21 @@ model MetaAccount {
   accessToken       String           @map("access_token")
   tokenExpiresAt    DateTime?        @map("token_expires_at")
   isActive          Boolean          @default(true) @map("is_active")
-  selectedByUsers   User[]           @relation("SelectedMetaAccount")
+  selectedByOrgs    Organization[]   @relation("OrgSelectedMetaAccount")
   campaigns         Campaign[]
   uploadJobs        UploadJob[]
   createdAt         DateTime         @default(now()) @map("created_at")
   updatedAt         DateTime         @updatedAt @map("updated_at")
 
-  @@unique([userId, metaAccountId])
+  @@unique([organizationId, metaAccountId])
+  @@index([userId])
   @@map("meta_accounts")
 }
 
 model Campaign {
   id                 String         @id @default(uuid())
+  organizationId     String?        @map("organization_id")
+  organization       Organization?  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   metaAccountId      String         @map("meta_account_id")
   metaAccount        MetaAccount    @relation(fields: [metaAccountId], references: [id], onDelete: Cascade)
   metaCampaignId     String         @map("meta_campaign_id")
@@ -345,6 +444,8 @@ model AdSet {
 
 model UploadJob {
   id              String        @id @default(uuid())
+  organizationId  String?       @map("organization_id")
+  organization    Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   userId          String        @map("user_id")
   user            User          @relation(fields: [userId], references: [id])
   metaAccountId   String        @map("meta_account_id")
@@ -375,15 +476,18 @@ model UploadJob {
   createdAt       DateTime      @default(now()) @map("created_at")
   updatedAt       DateTime      @updatedAt @map("updated_at")
 
+  @@index([organizationId, status])
   @@index([userId, status])
   @@index([status, createdAt])
   @@map("upload_jobs")
 }
 
 model CreativeGroup {
-  id           String         @id @default(uuid())
-  uploadJobId  String         @map("upload_job_id")
-  uploadJob    UploadJob      @relation(fields: [uploadJobId], references: [id], onDelete: Cascade)
+  id             String         @id @default(uuid())
+  organizationId String?        @map("organization_id")
+  organization   Organization?  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  uploadJobId    String         @map("upload_job_id")
+  uploadJob      UploadJob      @relation(fields: [uploadJobId], references: [id], onDelete: Cascade)
   index        String
   status       CreativeStatus @default(PENDING)
   assets       Asset[]
@@ -399,6 +503,7 @@ model CreativeGroup {
 
 model Asset {
   id              String            @id @default(uuid())
+  organizationId  String?           @map("organization_id")
   creativeGroupId String            @map("creative_group_id")
   creativeGroup   CreativeGroup     @relation(fields: [creativeGroupId], references: [id], onDelete: Cascade)
   type            AssetType
@@ -420,6 +525,7 @@ model Asset {
 
 model MetaCreative {
   id              String        @id @default(uuid())
+  organizationId  String?       @map("organization_id")
   creativeGroupId String        @unique @map("creative_group_id")
   creativeGroup   CreativeGroup @relation(fields: [creativeGroupId], references: [id], onDelete: Cascade)
   metaCreativeId  String?       @map("meta_creative_id")
@@ -432,8 +538,9 @@ model MetaCreative {
 }
 
 model MetaAd {
-  id              String   @id @default(uuid())
-  creativeGroupId String   @unique @map("creative_group_id")
+  id              String        @id @default(uuid())
+  organizationId  String?       @map("organization_id")
+  creativeGroupId String        @unique @map("creative_group_id")
   creativeGroup   CreativeGroup @relation(fields: [creativeGroupId], references: [id], onDelete: Cascade)
   metaAdId        String?  @map("meta_ad_id")
   status          AdStatus @default(PENDING)

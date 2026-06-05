@@ -12,7 +12,39 @@ export const isSyncQueue = (): boolean =>
 export const isSystemTokenModeAllowed = (): boolean => {
   const token = process.env.META_SYSTEM_USER_ACCESS_TOKEN?.trim();
   if (!token) return false;
+  if (process.env.NODE_ENV === 'production') {
+    return false;
+  }
   return process.env.META_ALLOW_SYSTEM_TOKEN === 'true';
+};
+
+/** Throws in production if system token mode is explicitly enabled */
+export const assertSystemTokenNotAllowedInProduction = (): void => {
+  if (process.env.NODE_ENV !== 'production') return;
+  if (process.env.META_ALLOW_SYSTEM_TOKEN === 'true') {
+    throw new Error(
+      'META_ALLOW_SYSTEM_TOKEN is disabled in production. Each organization must use its own Facebook OAuth tokens.',
+    );
+  }
+};
+
+/** Fail fast in production when required secrets are missing or weak */
+export const assertProductionSecrets = (): void => {
+  if (process.env.NODE_ENV !== 'production') return;
+
+  const jwtSecret = process.env.JWT_SECRET?.trim();
+  if (!jwtSecret || jwtSecret.length < 32 || jwtSecret === 'change-me-in-production') {
+    throw new Error(
+      'JWT_SECRET must be set to a random string of at least 32 characters in production.',
+    );
+  }
+
+  const encryptionKey = process.env.TOKEN_ENCRYPTION_KEY?.trim();
+  if (!encryptionKey || encryptionKey.length < 32) {
+    throw new Error(
+      'TOKEN_ENCRYPTION_KEY must be set to at least 32 characters in production. Do not fall back to JWT_SECRET.',
+    );
+  }
 };
 
 /** Real Meta API when MOCK_META=false (even in LOCAL_DEV) or Meta credentials are configured */

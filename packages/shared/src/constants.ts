@@ -47,10 +47,32 @@ export const ERROR_CATEGORIES = {
 } as const;
 
 export const ROLES = {
+  /** Platform-level operator — manage users/system, NOT tenant data */
+  SUPER_ADMIN: 'SUPER_ADMIN',
+  /** Default platform role — permissions come from organization membership */
+  USER: 'USER',
+  /** @deprecated use SUPER_ADMIN */
   ADMIN: 'ADMIN',
   MANAGER: 'MANAGER',
   OPERATOR: 'OPERATOR',
   VIEWER: 'VIEWER',
+} as const;
+
+export const ORG_ROLES = {
+  OWNER: 'OWNER',
+  ADMIN: 'ADMIN',
+  MEMBER: 'MEMBER',
+  VIEWER: 'VIEWER',
+} as const;
+
+export type OrgRoleName = (typeof ORG_ROLES)[keyof typeof ORG_ROLES];
+
+export const PLATFORM_PERMISSIONS = {
+  USERS_READ: 'platform:users:read',
+  USERS_WRITE: 'platform:users:write',
+  ROLES_MANAGE: 'platform:roles:manage',
+  LOGS_READ: 'platform:logs:read',
+  SYSTEM_SETTINGS: 'platform:settings:write',
 } as const;
 
 export const PERMISSIONS = {
@@ -68,26 +90,38 @@ export const PERMISSIONS = {
   METRICS_READ: 'metrics:read',
 } as const;
 
-export const ROLE_PERMISSIONS: Record<string, string[]> = {
-  [ROLES.ADMIN]: Object.values(PERMISSIONS),
-  [ROLES.MANAGER]: [
+/** Organization-scoped permissions by membership role */
+export const ORG_ROLE_PERMISSIONS: Record<OrgRoleName, string[]> = {
+  [ORG_ROLES.OWNER]: Object.values(PERMISSIONS),
+  [ORG_ROLES.ADMIN]: [
     PERMISSIONS.JOBS_READ,
     PERMISSIONS.JOBS_WRITE,
     PERMISSIONS.JOBS_CANCEL,
     PERMISSIONS.JOBS_RETRY,
     PERMISSIONS.META_CONNECT,
     PERMISSIONS.SETTINGS_READ,
+    PERMISSIONS.SETTINGS_WRITE,
     PERMISSIONS.LOGS_READ,
     PERMISSIONS.METRICS_READ,
+    PERMISSIONS.USERS_READ,
   ],
-  [ROLES.OPERATOR]: [
+  [ORG_ROLES.MEMBER]: [
     PERMISSIONS.JOBS_READ,
     PERMISSIONS.JOBS_WRITE,
     PERMISSIONS.JOBS_RETRY,
     PERMISSIONS.META_CONNECT,
     PERMISSIONS.METRICS_READ,
   ],
-  [ROLES.VIEWER]: [PERMISSIONS.JOBS_READ, PERMISSIONS.METRICS_READ],
+  [ORG_ROLES.VIEWER]: [PERMISSIONS.JOBS_READ, PERMISSIONS.METRICS_READ],
+};
+
+export const ROLE_PERMISSIONS: Record<string, string[]> = {
+  [ROLES.SUPER_ADMIN]: Object.values(PLATFORM_PERMISSIONS),
+  [ROLES.USER]: [],
+  [ROLES.ADMIN]: Object.values(PLATFORM_PERMISSIONS),
+  [ROLES.MANAGER]: ORG_ROLE_PERMISSIONS[ORG_ROLES.ADMIN],
+  [ROLES.OPERATOR]: ORG_ROLE_PERMISSIONS[ORG_ROLES.MEMBER],
+  [ROLES.VIEWER]: ORG_ROLE_PERMISSIONS[ORG_ROLES.VIEWER],
 };
 
 /**

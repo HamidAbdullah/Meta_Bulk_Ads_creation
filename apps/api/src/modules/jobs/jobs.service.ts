@@ -11,6 +11,7 @@ import { QueueOrchestratorService } from '../queue/queue-orchestrator.service';
 import { JobProgressGateway } from '../websocket/job-progress.gateway';
 import { MetaObjectiveService } from '../meta/meta-objective.service';
 import { toJobProgress } from './job-progress.util';
+import type { AuthUser } from '../../common/decorators/current-user.decorator';
 
 @Injectable()
 export class JobsService {
@@ -21,21 +22,29 @@ export class JobsService {
     private metaObjectiveService: MetaObjectiveService,
   ) {}
 
-  async create(userId: string, dto: CreateJobDto) {
+  async create(user: AuthUser, dto: CreateJobDto) {
+    const metaAccount = await this.prisma.metaAccount.findFirst({
+      where: { id: dto.metaAccountId, organizationId: user.orgId, isActive: true },
+    });
+    if (!metaAccount) throw new NotFoundException('Meta account not found in your organization');
+
     const objectiveCheck = await this.metaObjectiveService.validateCompatibility(
-      userId,
+      user.orgId,
       dto.campaignId,
       dto.adSetId,
       dto.cta,
       dto.destinationUrl,
     );
     if (!objectiveCheck.compatible) {
-      throw new BadRequestException(objectiveCheck.message ?? 'Campaign objective is not compatible with website traffic ads');
+      throw new BadRequestException(
+        objectiveCheck.message ?? 'Campaign objective is not compatible with website traffic ads',
+      );
     }
 
     const job = await this.prisma.uploadJob.create({
       data: {
-        userId,
+        organizationId: user.orgId,
+        userId: user.id,
         metaAccountId: dto.metaAccountId,
         campaignId: dto.campaignId,
         adSetId: dto.adSetId,
@@ -54,14 +63,13 @@ export class JobsService {
   }
 
   async findAll(
-    userId: string,
-    roleName: string,
+    user: AuthUser,
     query: { status?: JobStatus; page?: number; limit?: number; metaAccountId?: string; search?: string },
   ) {
     const page = Math.max(1, Number(query.page) || 1);
     const limit = Math.min(Math.max(1, Number(query.limit) || 20), 100);
     const skip = (page - 1) * limit;
-    const where: Record<string, unknown> = roleName === 'ADMIN' ? {} : { userId };
+    const where: Record<string, unknown> = { organizationId: user.orgId };
     if (query.status) Object.assign(where, { status: query.status });
     if (query.metaAccountId) Object.assign(where, { metaAccountId: query.metaAccountId });
     if (query.search?.trim()) {
@@ -92,9 +100,9 @@ export class JobsService {
     return { items, total, page, limit, pages: Math.ceil(total / limit) };
   }
 
-  async findOne(id: string, userId: string, roleName: string) {
-    const job = await this.prisma.uploadJob.findUnique({
-      where: { id },
+  async findOne(id: string, user: AuthUser) {
+    const job = await this.prisma.uploadJob.findFirst({
+      where: { id, organizationId: user.orgId },
       include: {
         creativeGroups: {
           include: { assets: true, metaCreative: true, metaAd: true },
@@ -107,14 +115,11 @@ export class JobsService {
       },
     });
     if (!job) throw new NotFoundException('Job not found');
-    if (roleName !== 'ADMIN' && job.userId !== userId) {
-      throw new ForbiddenException();
-    }
     return job;
   }
 
-  async cancel(id: string, userId: string, roleName: string) {
-    const job = await this.findOne(id, userId, roleName);
+  async cancel(id: string, user: AuthUser) {
+    const job = await this.findOne(id, user);
     if (job.status === JobStatus.CANCELLED) {
       return job;
     }
@@ -130,8 +135,8 @@ export class JobsService {
     return updated;
   }
 
-  async retry(id: string, userId: string, roleName: string) {
-    const job = await this.findOne(id, userId, roleName);
+  async retry(id: string, user: AuthUser) {
+    const job = await this.findOne(id, user);
     const canRetry =
       job.status === JobStatus.FAILED ||
       job.status === JobStatus.PARTIALLY_FAILED ||
@@ -150,11 +155,11 @@ export class JobsService {
     }
 
     await this.queueOrchestrator.retryFailed(id);
-    return this.findOne(id, userId, roleName);
+    return this.findOne(id, user);
   }
 
-  async getLogs(id: string, userId: string, roleName: string) {
-    await this.findOne(id, userId, roleName);
+  async getLogs(id: string, user: AuthUser) {
+    await this.findOne(id, user);
     return this.prisma.jobLog.findMany({
       where: { uploadJobId: id },
       orderBy: { createdAt: 'desc' },

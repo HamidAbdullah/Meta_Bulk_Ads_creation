@@ -6,6 +6,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { LoggerModule } from 'nestjs-pino';
 import { BullModule } from '@nestjs/bullmq';
 import { PrismaModule } from './prisma/prisma.module';
+import { OrganizationModule } from './modules/organization/organization.module';
 import { CommonModule } from './common/common.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { UsersModule } from './modules/users/users.module';
@@ -56,6 +57,7 @@ import { isLocalDev, isSyncQueue } from './config/local.config';
           }),
         ]),
     PrismaModule,
+    OrganizationModule,
     CommonModule,
     ...(isLocalDev() ? [LocalDevModule] : []),
     AuthModule,

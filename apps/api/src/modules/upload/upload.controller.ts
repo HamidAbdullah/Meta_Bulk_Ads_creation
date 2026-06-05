@@ -45,7 +45,7 @@ export class UploadController {
     const raw = req.body?.relativePaths;
     const relativePaths = Array.isArray(raw) ? raw.map(String) : raw ? [String(raw)] : undefined;
 
-    return this.uploadService.validateUpload(jobId, user.id, files, relativePaths);
+    return this.uploadService.validateUpload(jobId, user, files, relativePaths);
   }
 
   @Post('jobs/:jobId/launch')
@@ -56,6 +56,6 @@ export class UploadController {
     @Param('jobId') jobId: string,
     @Body() dto: LaunchJobDto,
   ) {
-    return this.uploadService.launch(jobId, user.id, dto);
+    return this.uploadService.launch(jobId, user, dto);
   }
 }

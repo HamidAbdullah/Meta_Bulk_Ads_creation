@@ -75,6 +75,7 @@ export class MetaAssetSyncService implements OnModuleInit {
   }
 
   async syncAllAssets(
+    organizationId: string,
     userId: string,
     facebookAccountId: string,
     accessToken: string,
@@ -121,6 +122,7 @@ export class MetaAssetSyncService implements OnModuleInit {
     let businesses: Awaited<ReturnType<MetaApiService['getBusinesses']>> = [];
     try {
       adAccounts = await this.syncAdAccountsFromApi(
+        organizationId,
         userId,
         facebookAccountId,
         accessToken,
@@ -207,17 +209,17 @@ export class MetaAssetSyncService implements OnModuleInit {
       }
     }
 
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
+    const org = await this.prisma.organization.findUnique({
+      where: { id: organizationId },
       select: { selectedMetaAccountId: true },
     });
-    if (!user?.selectedMetaAccountId && adAccounts.length > 0) {
+    if (!org?.selectedMetaAccountId && adAccounts.length > 0) {
       const firstMetaAdAccountId = adAccounts[0].id.replace(/^act_/, '');
       const metaAccount = await this.prisma.metaAccount.findFirst({
-        where: { userId, metaAccountId: firstMetaAdAccountId },
+        where: { organizationId, metaAccountId: firstMetaAdAccountId },
       });
       if (metaAccount) {
-        await this.selectAdAccount(userId, metaAccount.id);
+        await this.selectAdAccount(organizationId, metaAccount.id);
       }
     }
 
@@ -226,8 +228,9 @@ export class MetaAssetSyncService implements OnModuleInit {
         where: {
           facebookAccountId_businessId: { facebookAccountId, businessId: biz.id },
         },
-        update: { name: biz.name, syncedAt: new Date() },
+        update: { name: biz.name, syncedAt: new Date(), organizationId },
         create: {
+          organizationId,
           userId,
           facebookAccountId,
           businessId: biz.id,
@@ -237,17 +240,17 @@ export class MetaAssetSyncService implements OnModuleInit {
       });
     }
 
-    const selectedUser = await this.prisma.user.findUnique({
-      where: { id: userId },
+    const selectedOrg = await this.prisma.organization.findUnique({
+      where: { id: organizationId },
       select: { selectedMetaAccountId: true },
     });
-    if (selectedUser?.selectedMetaAccountId) {
+    if (selectedOrg?.selectedMetaAccountId) {
       const selectedStillActive = await this.prisma.metaAccount.findFirst({
-        where: { id: selectedUser.selectedMetaAccountId, userId, isActive: true },
+        where: { id: selectedOrg.selectedMetaAccountId, organizationId, isActive: true },
       });
       if (!selectedStillActive) {
-        await this.prisma.user.update({
-          where: { id: userId },
+        await this.prisma.organization.update({
+          where: { id: organizationId },
           data: { selectedMetaAccountId: null },
         });
       }
@@ -273,9 +276,9 @@ export class MetaAssetSyncService implements OnModuleInit {
     return result;
   }
 
-  async selectAdAccount(userId: string, metaAccountDbId: string) {
+  async selectAdAccount(organizationId: string, metaAccountDbId: string) {
     const account = await this.prisma.metaAccount.findFirst({
-      where: { id: metaAccountDbId, userId, isActive: true },
+      where: { id: metaAccountDbId, organizationId, isActive: true },
       include: { metaAdAccount: true },
     });
     if (!account) throw new Error('Meta account not found');
@@ -293,17 +296,17 @@ export class MetaAssetSyncService implements OnModuleInit {
       }
     }
 
-    await this.prisma.user.update({
-      where: { id: userId },
+    await this.prisma.organization.update({
+      where: { id: organizationId },
       data: { selectedMetaAccountId: metaAccountDbId },
     });
 
     return account;
   }
 
-  async selectPage(userId: string, pageDbId: string) {
+  async selectPage(organizationId: string, pageDbId: string) {
     const page = await this.prisma.facebookPage.findFirst({
-      where: { id: pageDbId, facebookAccount: { userId } },
+      where: { id: pageDbId, facebookAccount: { organizationId } },
     });
     if (!page) throw new Error('Page not found');
 
@@ -323,6 +326,7 @@ export class MetaAssetSyncService implements OnModuleInit {
    * and deactivate any accounts Meta no longer returns (revoked/disabled access).
    */
   async syncAdAccountsFromApi(
+    organizationId: string,
     userId: string,
     facebookAccountId: string,
     accessToken: string,
@@ -358,7 +362,7 @@ export class MetaAssetSyncService implements OnModuleInit {
       });
 
       await this.prisma.metaAccount.upsert({
-        where: { userId_metaAccountId: { userId, metaAccountId: metaAdAccountId } },
+        where: { organizationId_metaAccountId: { organizationId, metaAccountId: metaAdAccountId } },
         update: {
           accountName: ad.name,
           accessToken: encrypted,
@@ -367,8 +371,10 @@ export class MetaAssetSyncService implements OnModuleInit {
           facebookAccountId,
           metaAdAccountDbId: metaAd.id,
           metaUserId: facebookUserId,
+          userId,
         },
         create: {
+          organizationId,
           userId,
           metaUserId: facebookUserId,
           metaAccountId: metaAdAccountId,
@@ -385,7 +391,7 @@ export class MetaAssetSyncService implements OnModuleInit {
 
     await this.prisma.metaAccount.updateMany({
       where: {
-        userId,
+        organizationId,
         facebookAccountId,
         isActive: true,
         ...(syncedMetaAccountIds.length > 0
@@ -396,12 +402,12 @@ export class MetaAssetSyncService implements OnModuleInit {
     });
 
     const primaryFacebook = await this.prisma.facebookAccount.findFirst({
-      where: { userId, isPrimary: true },
+      where: { organizationId, isPrimary: true },
     });
     if (primaryFacebook?.id === facebookAccountId) {
       await this.prisma.metaAccount.updateMany({
         where: {
-          userId,
+          organizationId,
           isActive: true,
           facebookAccountId: { not: facebookAccountId },
         },
@@ -411,7 +417,7 @@ export class MetaAssetSyncService implements OnModuleInit {
 
     if (!isMockMeta()) {
       await this.prisma.metaAccount.updateMany({
-        where: { userId, metaAccountId: 'demo-account' },
+        where: { organizationId, metaAccountId: 'demo-account' },
         data: { isActive: false },
       });
     }

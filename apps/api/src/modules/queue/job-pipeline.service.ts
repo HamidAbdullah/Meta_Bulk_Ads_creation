@@ -85,10 +85,10 @@ export class JobPipelineService {
     }
 
     const accessToken = await this.metaService.getAccessToken(uploadJob.metaAccountId);
-    const pageId = await this.metaService.getPageId(uploadJob.userId);
+    const pageId = await this.metaService.getPageId(uploadJob.organizationId ?? undefined);
     const instagramUserId = await this.metaService.resolveInstagramUserId(
       accessToken,
-      uploadJob.userId,
+      uploadJob.organizationId ?? undefined,
     );
 
     const result = await this.metaApi.createAdCreative(accessToken, uploadJob.metaAccount.metaAccountId, {
@@ -106,7 +106,12 @@ export class JobPipelineService {
     await this.prisma.metaCreative.upsert({
       where: { creativeGroupId },
       update: { metaCreativeId: result.id, status: 'CREATED' },
-      create: { creativeGroupId, metaCreativeId: result.id, status: 'CREATED' },
+      create: {
+        organizationId: uploadJob.organizationId ?? undefined,
+        creativeGroupId,
+        metaCreativeId: result.id,
+        status: 'CREATED',
+      },
     });
   }
 
@@ -139,6 +144,7 @@ export class JobPipelineService {
       where: { creativeGroupId },
       update: { metaAdId: result.id, status: uploadJob.publishStatus === 'PUBLISH' ? 'PUBLISHED' : 'DRAFT' },
       create: {
+        organizationId: uploadJob.organizationId ?? undefined,
         creativeGroupId,
         metaAdId: result.id,
         status: uploadJob.publishStatus === 'PUBLISH' ? 'PUBLISHED' : 'DRAFT',

@@ -1,11 +1,19 @@
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient, OrganizationRole, SubscriptionPlan, SubscriptionStatus } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
-import { PERMISSIONS, ROLE_PERMISSIONS, ROLES } from '@bulk-ads/shared';
+import { PERMISSIONS, PLATFORM_PERMISSIONS, ROLE_PERMISSIONS, ROLES } from '@bulk-ads/shared';
 
 const prisma = new PrismaClient();
 
 async function main() {
   for (const code of Object.values(PERMISSIONS)) {
+    await prisma.permission.upsert({
+      where: { code },
+      update: {},
+      create: { code, description: code },
+    });
+  }
+
+  for (const code of Object.values(PLATFORM_PERMISSIONS)) {
     await prisma.permission.upsert({
       where: { code },
       update: {},
@@ -32,20 +40,44 @@ async function main() {
     }
   }
 
-  const adminRole = await prisma.role.findUnique({ where: { name: ROLES.ADMIN } });
-  if (adminRole) {
+  const superAdminRole = await prisma.role.findUnique({ where: { name: ROLES.SUPER_ADMIN } });
+  if (superAdminRole) {
     const hash = await bcrypt.hash('Admin123!@#', 12);
-    await prisma.user.upsert({
+    const adminUser = await prisma.user.upsert({
       where: { email: 'admin@bulkads.local' },
-      update: {},
+      update: { roleId: superAdminRole.id },
       create: {
         email: 'admin@bulkads.local',
         passwordHash: hash,
         firstName: 'System',
         lastName: 'Admin',
-        roleId: adminRole.id,
+        roleId: superAdminRole.id,
       },
     });
+
+    const existingMembership = await prisma.organizationMember.findFirst({
+      where: { userId: adminUser.id },
+    });
+    if (!existingMembership) {
+      const org = await prisma.organization.create({
+        data: { name: 'Platform Admin Workspace' },
+      });
+      await prisma.subscription.create({
+        data: {
+          organizationId: org.id,
+          plan: SubscriptionPlan.FREE,
+          status: SubscriptionStatus.ACTIVE,
+        },
+      });
+      await prisma.organizationMember.create({
+        data: {
+          organizationId: org.id,
+          userId: adminUser.id,
+          role: OrganizationRole.OWNER,
+          isDefault: true,
+        },
+      });
+    }
   }
 
   await prisma.systemSetting.upsert({

@@ -43,11 +43,11 @@ export class MetaController {
     let accounts: Awaited<ReturnType<MetaService['listAccounts']>> = [];
     let metaListError: string | undefined;
     try {
-      accounts = await this.metaService.listAccounts(user.id);
+      accounts = await this.metaService.listAccounts(user.orgId, user.id);
     } catch (err) {
       metaListError = (err as Error).message;
     }
-    const connection = await this.metaService.getConnectionOverview(user.id);
+    const connection = await this.metaService.getConnectionOverview(user.orgId);
     const selected = accounts.find((a) => a.isSelected) ?? accounts[0];
     let accessToken: string | undefined;
     if (mode.systemTokenMode) {
@@ -61,7 +61,7 @@ export class MetaController {
     }
     let instagram: Awaited<ReturnType<MetaService['getInstagramStatus']>>;
     try {
-      instagram = await this.metaService.getInstagramStatus(accessToken, user.id);
+      instagram = await this.metaService.getInstagramStatus(accessToken, user.orgId);
     } catch (err) {
       instagram = {
         pageId: null,
@@ -86,7 +86,7 @@ export class MetaController {
   @ApiOperation({ summary: 'Validate campaign/ad set vs website traffic creative' })
   objectiveCompatibility(@CurrentUser() user: AuthUser, @Query() query: ObjectiveCompatibilityQueryDto) {
     return this.metaObjectiveService.validateCompatibility(
-      user.id,
+      user.orgId,
       query.campaignId,
       query.adSetId,
       query.cta,
@@ -98,106 +98,106 @@ export class MetaController {
   @RequirePermissions(PERMISSIONS.META_CONNECT)
   @ApiOperation({ summary: 'Connect Meta using a manual User access token' })
   connectToken(@CurrentUser() user: AuthUser, @Body() dto: ConnectTokenDto) {
-    return this.metaService.connectWithAccessToken(user.id, dto);
+    return this.metaService.connectWithAccessToken(user.orgId, user.id, dto);
   }
 
   @Get('facebook-accounts')
   @RequirePermissions(PERMISSIONS.META_CONNECT)
   @ApiOperation({ summary: 'All Facebook/Meta token connections for this user' })
   listFacebookAccounts(@CurrentUser() user: AuthUser) {
-    return this.metaService.listFacebookAccounts(user.id);
+    return this.metaService.listFacebookAccounts(user.orgId);
   }
 
   @Post('facebook-accounts/:id/activate')
   @RequirePermissions(PERMISSIONS.META_CONNECT)
   @ApiOperation({ summary: 'Switch active Facebook connection (ad accounts / pages use this token)' })
   activateFacebookAccount(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.metaService.activateFacebookAccount(user.id, id);
+    return this.metaService.activateFacebookAccount(user.orgId, id);
   }
 
   @Delete('facebook-accounts/:id')
   @RequirePermissions(PERMISSIONS.META_CONNECT)
   @ApiOperation({ summary: 'Disconnect a Facebook account and revoke stored tokens' })
   disconnectFacebookAccount(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.metaService.disconnectFacebookAccount(user.id, id);
+    return this.metaService.disconnectFacebookAccount(user.orgId, id);
   }
 
   @Get('businesses')
   @RequirePermissions(PERMISSIONS.META_CONNECT)
   @ApiOperation({ summary: 'Synced Meta Business Managers' })
   businesses(@CurrentUser() user: AuthUser) {
-    return this.metaService.listBusinesses(user.id);
+    return this.metaService.listBusinesses(user.orgId);
   }
 
   @Get('connection')
   @RequirePermissions(PERMISSIONS.META_CONNECT)
   @ApiOperation({ summary: 'Facebook connection overview' })
   connection(@CurrentUser() user: AuthUser) {
-    return this.metaService.getConnectionOverview(user.id);
+    return this.metaService.getConnectionOverview(user.orgId);
   }
 
   @Get('pages')
   @RequirePermissions(PERMISSIONS.META_CONNECT)
   @ApiOperation({ summary: 'Connected Facebook Pages' })
   pages(@CurrentUser() user: AuthUser) {
-    return this.metaService.listPages(user.id);
+    return this.metaService.listPages(user.orgId);
   }
 
   @Get('instagram')
   @RequirePermissions(PERMISSIONS.META_CONNECT)
   @ApiOperation({ summary: 'Connected Instagram Business accounts' })
   instagram(@CurrentUser() user: AuthUser) {
-    return this.metaService.listInstagram(user.id);
+    return this.metaService.listInstagram(user.orgId);
   }
 
   @Post('select-account')
   @RequirePermissions(PERMISSIONS.META_CONNECT)
   @ApiOperation({ summary: 'Select active Meta ad account (and optional Page)' })
   selectAccount(@CurrentUser() user: AuthUser, @Body() dto: SelectAccountDto) {
-    return this.metaService.selectAccount(user.id, dto.metaAccountId, dto.pageId);
+    return this.metaService.selectAccount(user.orgId, dto.metaAccountId, dto.pageId);
   }
 
   @Post('sync-assets')
   @RequirePermissions(PERMISSIONS.META_CONNECT)
   @ApiOperation({ summary: 'Refresh ad accounts, pages, and Instagram from Meta' })
   syncAssets(@CurrentUser() user: AuthUser) {
-    return this.metaService.resyncAssets(user.id);
+    return this.metaService.resyncAssets(user.orgId, user.id);
   }
 
   @Get('accounts')
   @RequirePermissions(PERMISSIONS.META_CONNECT)
   listAccounts(@CurrentUser() user: AuthUser) {
-    return this.metaService.listAccounts(user.id);
+    return this.metaService.listAccounts(user.orgId, user.id);
   }
 
   @Post('accounts/:accountId/sync-campaigns')
   @RequirePermissions(PERMISSIONS.META_CONNECT)
   syncCampaigns(@CurrentUser() user: AuthUser, @Param('accountId') accountId: string) {
-    return this.metaService.syncCampaigns(user.id, accountId);
+    return this.metaService.syncCampaigns(user.orgId, accountId);
   }
 
   @Get('accounts/:accountId/campaigns')
   @RequirePermissions(PERMISSIONS.META_CONNECT)
   listCampaigns(@CurrentUser() user: AuthUser, @Param('accountId') accountId: string) {
-    return this.metaService.listCampaigns(user.id, accountId);
+    return this.metaService.listCampaigns(user.orgId, accountId);
   }
 
   @Get('campaigns/:campaignId/ad-sets')
   @RequirePermissions(PERMISSIONS.META_CONNECT)
   listAdSets(@CurrentUser() user: AuthUser, @Param('campaignId') campaignId: string) {
-    return this.metaService.listAdSets(user.id, campaignId);
+    return this.metaService.listAdSets(user.orgId, campaignId);
   }
 
   @Post('accounts/:accountId/sync-ad-sets/:campaignId')
   @RequirePermissions(PERMISSIONS.META_CONNECT)
   syncAdSets(@CurrentUser() user: AuthUser, @Param('campaignId') campaignId: string) {
-    return this.metaService.syncAdSets(user.id, campaignId);
+    return this.metaService.syncAdSets(user.orgId, campaignId);
   }
 
   @Get('accounts/:accountId/cta-options')
   @RequirePermissions(PERMISSIONS.META_CONNECT)
   @ApiOperation({ summary: 'CTA buttons used on this ad account (from recent creatives + defaults)' })
   ctaOptions(@CurrentUser() user: AuthUser, @Param('accountId') accountId: string) {
-    return this.metaService.getCtaOptions(user.id, accountId);
+    return this.metaService.getCtaOptions(user.orgId, accountId);
   }
 }

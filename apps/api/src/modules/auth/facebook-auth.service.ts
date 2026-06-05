@@ -19,6 +19,8 @@ import { MetaAssetSyncService } from '../meta/meta-asset-sync.service';
 import { FacebookTokenValidationService } from './facebook-token-validation.service';
 import { TokenEncryptionService } from '../../common/services/token-encryption.service';
 import { AuditService } from '../audit/audit.service';
+import { AuthTokenService } from './auth-token.service';
+import { OrganizationService } from '../organization/organization.service';
 import { FacebookAuthDto } from './dto/facebook-auth.dto';
 import { isMockMeta } from '../../config/local.config';
 import type { FacebookOAuthDebugResponse } from './facebook-oauth-debug.types';
@@ -55,6 +57,9 @@ export interface FacebookAuthResponse {
     id: string;
     email: string;
     roleName: string;
+    orgId: string;
+    orgRole: string;
+    orgName: string;
     permissions: string[];
   };
   connected: boolean;
@@ -88,6 +93,8 @@ export class FacebookAuthService {
     private encryption: TokenEncryptionService,
     private jwt: JwtService,
     private audit: AuditService,
+    private authTokens: AuthTokenService,
+    private orgService: OrganizationService,
     private config: ConfigService,
     private metaAppCredentials: MetaAppCredentialsService,
     private tokenValidation: FacebookTokenValidationService,
@@ -289,15 +296,23 @@ export class FacebookAuthService {
 
     const pictureUrl = identity.pictureUrl ?? dto.avatar ?? dto.pictureUrl ?? null;
 
+    const membership = await this.orgService.getDefaultMembership(userId!);
+    const organizationId = membership.organizationId;
+
     const facebookAccount = await this.runStep('persist_facebook_account', async () => {
       await this.prisma.facebookAccount.updateMany({
-        where: { userId: userId! },
+        where: { organizationId, userId: userId! },
         data: { isPrimary: false },
       });
-      logFacebookAuthDb('facebookAccount.updateMany', { userId, isPrimary: false });
+      logFacebookAuthDb('facebookAccount.updateMany', { userId, organizationId, isPrimary: false });
 
       const account = await this.prisma.facebookAccount.upsert({
-        where: { userId_facebookUserId: { userId: userId!, facebookUserId: identity.facebookUserId } },
+        where: {
+          organizationId_facebookUserId: {
+            organizationId,
+            facebookUserId: identity.facebookUserId,
+          },
+        },
         update: {
           accessTokenEncrypted: this.encryption.encrypt(metaAccessToken),
           tokenExpiresAt: expiresAt,
@@ -308,6 +323,7 @@ export class FacebookAuthService {
           isPrimary: true,
         },
         create: {
+          organizationId,
           userId: userId!,
           facebookUserId: identity.facebookUserId,
           name: dto.name ?? identity.name,
@@ -345,7 +361,7 @@ export class FacebookAuthService {
     });
 
     const tokens = await this.runStep('issue_jwt', async () => {
-      const issued = await this.issueTokens(userId!);
+      const issued = await this.authTokens.issueTokens(userId!);
       logFacebookAuthJwt({
         userId: userId!,
         email: issued.user.email,
@@ -383,6 +399,7 @@ export class FacebookAuthService {
     await this.runStep('sync_meta_assets', async () => {
       try {
         const syncResult = await this.assetSync.syncAllAssets(
+          organizationId,
           userId!,
           facebookAccount.id,
           metaAccessToken,
@@ -410,7 +427,7 @@ export class FacebookAuthService {
       }
     });
 
-    const adAccounts = await this.listUserAdAccountSummaries(userId!);
+    const adAccounts = await this.listUserAdAccountSummaries(organizationId);
 
     return {
       ...tokens,
@@ -430,13 +447,15 @@ export class FacebookAuthService {
     };
   }
 
-  private async listUserAdAccountSummaries(userId: string): Promise<FacebookAuthAdAccountSummary[]> {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
+  private async listUserAdAccountSummaries(
+    organizationId: string,
+  ): Promise<FacebookAuthAdAccountSummary[]> {
+    const org = await this.prisma.organization.findUnique({
+      where: { id: organizationId },
       select: { selectedMetaAccountId: true },
     });
     const rows = await this.prisma.metaAccount.findMany({
-      where: { userId, isActive: true },
+      where: { organizationId, isActive: true },
       select: {
         id: true,
         metaAccountId: true,
@@ -448,7 +467,7 @@ export class FacebookAuthService {
       id: r.id,
       metaAccountId: r.metaAccountId,
       accountName: r.accountName,
-      isSelected: r.id === user?.selectedMetaAccountId,
+      isSelected: r.id === org?.selectedMetaAccountId,
     }));
   }
 
@@ -626,64 +645,6 @@ export class FacebookAuthService {
 
     await this.prisma.user.update({ where: { id: userId }, data: updates });
     logFacebookAuthDb('user.update', { userId, ...updates });
-  }
-
-  private async issueTokens(userId: string) {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      include: {
-        role: { include: { permissions: { include: { permission: true } } } },
-      },
-    });
-    if (!user) {
-      throw new UnauthorizedException('User not found for JWT issuance');
-    }
-    if (user.status !== 'ACTIVE') {
-      throw new UnauthorizedException('Account is not active');
-    }
-
-    const permissions = user.role.permissions.map((rp) => rp.permission.code);
-    const payload = {
-      sub: user.id,
-      email: user.email,
-      roleId: user.roleId,
-      roleName: user.role.name,
-      permissions,
-    };
-
-    let accessToken: string;
-    try {
-      accessToken = this.jwt.sign(payload);
-    } catch (err) {
-      logFacebookAuthError('issue_jwt', err, { userId });
-      throw new BadRequestException(
-        isDevelopmentEnv()
-          ? `JWT sign failed: ${(err as Error).message}. Check JWT_SECRET.`
-          : 'JWT configuration error',
-      );
-    }
-
-    const refreshToken = randomBytes(48).toString('hex');
-    const refreshDays = parseInt(process.env.JWT_REFRESH_EXPIRES_DAYS ?? '7', 10);
-    const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + refreshDays);
-
-    await this.prisma.refreshToken.create({
-      data: { token: refreshToken, userId, expiresAt },
-    });
-    logFacebookAuthDb('refreshToken.create', { userId });
-
-    return {
-      accessToken,
-      refreshToken,
-      expiresIn: process.env.JWT_EXPIRES_IN ?? '15m',
-      user: {
-        id: user.id,
-        email: user.email,
-        roleName: user.role.name,
-        permissions,
-      },
-    };
   }
 
   resolveUserIdFromAuthorization(authorization?: string): string | undefined {

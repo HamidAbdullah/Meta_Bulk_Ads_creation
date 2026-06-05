@@ -1,36 +1,54 @@
 import { Injectable } from '@nestjs/common';
-import { JobStatus } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import type { AuthUser } from '../../common/decorators/current-user.decorator';
 
 @Injectable()
 export class MetricsService {
   constructor(private prisma: PrismaService) {}
 
-  async getDashboard(userId: string, roleName: string, metaAccountId?: string) {
-    const where: Record<string, unknown> = roleName === 'ADMIN' ? {} : { userId };
+  async getDashboard(user: AuthUser, metaAccountId?: string) {
+    const orgId = user.orgId;
+    const where: Record<string, unknown> = { organizationId: orgId };
     if (metaAccountId) where.metaAccountId = metaAccountId;
 
-    const accountWhere: Record<string, unknown> =
-      roleName === 'ADMIN' ? {} : { userId };
+    const accountWhere: Record<string, unknown> = { organizationId: orgId };
     if (metaAccountId) accountWhere.id = metaAccountId;
 
-    const fbWhere: Record<string, unknown> = roleName === 'ADMIN' ? {} : { userId };
-    const [total, active, completed, failed, adsSum, totalCampaigns, totalAdSets, recentJobs, connectedAccounts, adAccounts, activeFacebookConnections] =
-      await Promise.all([
+    const fbWhere: Record<string, unknown> = { organizationId: orgId };
+
+    const [
+      total,
+      active,
+      completed,
+      failed,
+      adsSum,
+      totalCampaigns,
+      totalAdSets,
+      recentJobs,
+      connectedAccounts,
+      adAccounts,
+      activeFacebookConnections,
+    ] = await Promise.all([
       this.prisma.uploadJob.count({ where }),
       this.prisma.uploadJob.count({
-        where: { ...where, status: { in: [JobStatus.PROCESSING, JobStatus.QUEUED, JobStatus.VALIDATING] } },
+        where: {
+          ...where,
+          status: { in: ['PROCESSING', 'QUEUED', 'VALIDATING'] },
+        },
       }),
-      this.prisma.uploadJob.count({ where: { ...where, status: JobStatus.COMPLETED } }),
+      this.prisma.uploadJob.count({ where: { ...where, status: 'COMPLETED' } }),
       this.prisma.uploadJob.count({
-        where: { ...where, status: { in: [JobStatus.FAILED, JobStatus.PARTIALLY_FAILED] } },
+        where: { ...where, status: { in: ['FAILED', 'PARTIALLY_FAILED'] } },
       }),
-      this.prisma.uploadJob.aggregate({ where, _sum: { createdAds: true, failedAds: true, totalCreatives: true } }),
+      this.prisma.uploadJob.aggregate({
+        where,
+        _sum: { createdAds: true, failedAds: true, totalCreatives: true },
+      }),
       this.prisma.campaign.count({
-        where: { metaAccount: accountWhere },
+        where: { organizationId: orgId, ...(metaAccountId ? { metaAccountId } : {}) },
       }),
       this.prisma.adSet.count({
-        where: { campaign: { metaAccount: accountWhere } },
+        where: { campaign: { organizationId: orgId, ...(metaAccountId ? { metaAccountId } : {}) } },
       }),
       this.prisma.uploadJob.findMany({
         where,
@@ -70,7 +88,10 @@ export class MetricsService {
       select: { createdAt: true, createdAds: true, failedAds: true, status: true },
     });
 
-    const dailyMap = new Map<string, { uploads: number; created: number; failed: number; success: number }>();
+    const dailyMap = new Map<
+      string,
+      { uploads: number; created: number; failed: number; success: number }
+    >();
     for (const j of jobs) {
       const key = j.createdAt.toISOString().split('T')[0];
       const entry = dailyMap.get(key) ?? { uploads: 0, created: 0, failed: 0, success: 0 };

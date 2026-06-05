@@ -1,0 +1,78 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 220 25% 98%;
+    --foreground: 222 47% 9%;
+    --card: 0 0% 100%;
+    --card-foreground: 222 47% 9%;
+    --primary: 214 92% 52%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 220 16% 94%;
+    --secondary-foreground: 222 47% 11%;
+    --muted: 220 16% 94%;
+    --muted-foreground: 220 9% 42%;
+    --accent: 262 80% 96%;
+    --accent-foreground: 262 60% 40%;
+    --border: 220 14% 90%;
+    --radius: 0.75rem;
+  }
+
+  .dark {
+    --background: 222 47% 4%;
+    --foreground: 210 40% 98%;
+    --card: 222 44% 7%;
+    --card-foreground: 210 40% 98%;
+    --primary: 214 92% 58%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 217 33% 12%;
+    --secondary-foreground: 210 40% 98%;
+    --muted: 217 33% 12%;
+    --muted-foreground: 215 20% 62%;
+    --accent: 262 50% 16%;
+    --accent-foreground: 262 80% 75%;
+    --border: 217 33% 14%;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased;
+  }
+}
+
+@layer utilities {
+  .glass {
+    @apply border border-border/60 bg-card/70 backdrop-blur-xl;
+  }
+
+  .glass-strong {
+    @apply border border-border/80 bg-card/85 backdrop-blur-2xl;
+  }
+
+  .text-gradient {
+    @apply bg-gradient-to-r from-primary via-violet-500 to-cyan-400 bg-clip-text text-transparent;
+  }
+
+  .bg-mesh {
+    background-image:
+      radial-gradient(at 20% 30%, hsl(214 92% 52% / 0.18) 0, transparent 50%),
+      radial-gradient(at 80% 10%, hsl(262 80% 60% / 0.14) 0, transparent 45%),
+      radial-gradient(at 60% 80%, hsl(190 90% 50% / 0.1) 0, transparent 40%);
+  }
+
+  .dark .bg-mesh {
+    background-image:
+      radial-gradient(at 20% 30%, hsl(214 92% 52% / 0.22) 0, transparent 50%),
+      radial-gradient(at 80% 10%, hsl(262 80% 60% / 0.16) 0, transparent 45%),
+      radial-gradient(at 60% 80%, hsl(190 90% 50% / 0.12) 0, transparent 40%);
+  }
+}

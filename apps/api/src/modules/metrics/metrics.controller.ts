@@ -18,6 +18,6 @@ export class MetricsController {
     @CurrentUser() user: AuthUser,
     @Query('metaAccountId') metaAccountId?: string,
   ) {
-    return this.metricsService.getDashboard(user.id, user.roleName, metaAccountId);
+    return this.metricsService.getDashboard(user, metaAccountId);
   }
 }

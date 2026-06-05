@@ -16,26 +16,26 @@ export class CampaignsController {
   @RequirePermissions(PERMISSIONS.META_CONNECT)
   @ApiOperation({ summary: 'List all campaigns (synced + platform-created)' })
   list(@CurrentUser() user: AuthUser, @Query('metaAccountId') metaAccountId?: string) {
-    return this.campaignsService.listAll(user.id, metaAccountId);
+    return this.campaignsService.listAll(user, metaAccountId);
   }
 
   @Post()
   @RequirePermissions(PERMISSIONS.META_CONNECT)
   @ApiOperation({ summary: 'Create campaign on Meta' })
   create(@CurrentUser() user: AuthUser, @Body() dto: CreateCampaignDto) {
-    return this.campaignsService.createCampaign(user.id, dto);
+    return this.campaignsService.createCampaign(user, dto);
   }
 
   @Post(':campaignId/ad-sets')
   @RequirePermissions(PERMISSIONS.META_CONNECT)
   @ApiOperation({ summary: 'Create ad set on Meta' })
   createAdSet(@CurrentUser() user: AuthUser, @Param('campaignId') _id: string, @Body() dto: CreateAdSetDto) {
-    return this.campaignsService.createAdSet(user.id, dto);
+    return this.campaignsService.createAdSet(user, dto);
   }
 
   @Get('meta-accounts/:metaAccountId/pixels')
   @RequirePermissions(PERMISSIONS.META_CONNECT)
   pixels(@CurrentUser() user: AuthUser, @Param('metaAccountId') metaAccountId: string) {
-    return this.campaignsService.getPixels(user.id, metaAccountId);
+    return this.campaignsService.getPixels(user, metaAccountId);
   }
 }

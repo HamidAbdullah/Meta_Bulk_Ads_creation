@@ -5,6 +5,9 @@ export interface AuthUser {
   id: string;
   email: string;
   roleName: string;
+  orgId: string;
+  orgRole: string;
+  orgName: string;
   permissions: string[];
 }
 

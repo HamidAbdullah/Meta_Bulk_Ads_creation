@@ -3,31 +3,31 @@ import {
   UnauthorizedException,
   ConflictException,
 } from '@nestjs/common';
-import { JwtService } from '@nestjs/jwt';
-import { ConfigService } from '@nestjs/config';
-import * as bcrypt from 'bcrypt';
-import { randomBytes } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
+import { OrganizationService } from '../organization/organization.service';
+import { AuthTokenService } from './auth-token.service';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
 import { AuthUser } from '../../common/decorators/current-user.decorator';
+import * as bcrypt from 'bcrypt';
+import { ROLES } from '@bulk-ads/shared';
 
 @Injectable()
 export class AuthService {
   constructor(
     private prisma: PrismaService,
-    private jwt: JwtService,
-    private config: ConfigService,
     private audit: AuditService,
+    private orgService: OrganizationService,
+    private authToken: AuthTokenService,
   ) {}
 
   async register(dto: RegisterDto) {
     const existing = await this.prisma.user.findUnique({ where: { email: dto.email } });
     if (existing) throw new ConflictException('Email already registered');
 
-    const operatorRole = await this.prisma.role.findUnique({ where: { name: 'OPERATOR' } });
-    if (!operatorRole) throw new Error('Default role not seeded');
+    const userRole = await this.prisma.role.findUnique({ where: { name: ROLES.USER } });
+    if (!userRole) throw new Error('Default USER role not seeded');
 
     const passwordHash = await bcrypt.hash(dto.password, 12);
     const user = await this.prisma.user.create({
@@ -36,18 +36,18 @@ export class AuthService {
         passwordHash,
         firstName: dto.firstName,
         lastName: dto.lastName,
-        roleId: operatorRole.id,
+        roleId: userRole.id,
       },
-      include: { role: { include: { permissions: { include: { permission: true } } } } },
     });
 
-    return this.issueTokens(user.id, user.email, user.role);
+    await this.orgService.provisionDefaultOrganization(user.id);
+    return this.authToken.issueTokens(user.id);
   }
 
   async login(dto: LoginDto, ip?: string, userAgent?: string) {
     const user = await this.prisma.user.findUnique({
       where: { email: dto.email },
-      include: { role: { include: { permissions: { include: { permission: true } } } } },
+      include: { role: true },
     });
     if (!user || user.status !== 'ACTIVE') {
       throw new UnauthorizedException('Invalid credentials');
@@ -64,22 +64,21 @@ export class AuthService {
       userAgent,
     });
 
-    return this.issueTokens(user.id, user.email, user.role);
+    await this.orgService.getDefaultMembership(user.id);
+    return this.authToken.issueTokens(user.id);
   }
 
   async refresh(refreshToken: string) {
     const stored = await this.prisma.refreshToken.findUnique({
       where: { token: refreshToken },
-      include: {
-        user: { include: { role: { include: { permissions: { include: { permission: true } } } } } },
-      },
+      include: { user: { include: { role: true } } },
     });
     if (!stored || stored.expiresAt < new Date()) {
       throw new UnauthorizedException('Invalid refresh token');
     }
 
     await this.prisma.refreshToken.delete({ where: { id: stored.id } });
-    return this.issueTokens(stored.user.id, stored.user.email, stored.user.role);
+    return this.authToken.issueTokens(stored.user.id);
   }
 
   async logout(refreshToken: string) {
@@ -90,43 +89,21 @@ export class AuthService {
   async getProfile(userId: string): Promise<AuthUser & { firstName?: string; lastName?: string }> {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
-      include: { role: { include: { permissions: { include: { permission: true } } } } },
+      include: { role: true },
     });
     if (!user) throw new UnauthorizedException();
+
+    const authUser = await this.orgService.buildAuthContext(
+      user.id,
+      user.email,
+      user.role.name,
+      user.roleId,
+    );
+
     return {
-      id: user.id,
-      email: user.email,
-      roleId: user.roleId,
-      roleName: user.role.name,
-      permissions: user.role.permissions.map((rp) => rp.permission.code),
+      ...authUser,
       firstName: user.firstName ?? undefined,
       lastName: user.lastName ?? undefined,
-    };
-  }
-
-  private async issueTokens(
-    userId: string,
-    email: string,
-    role: { id: string; name: string; permissions: { permission: { code: string } }[] },
-  ) {
-    const permissions = role.permissions.map((rp) => rp.permission.code);
-    const payload = { sub: userId, email, roleId: role.id, roleName: role.name, permissions };
-
-    const accessToken = this.jwt.sign(payload);
-    const refreshToken = randomBytes(48).toString('hex');
-    const refreshDays = parseInt(this.config.get('JWT_REFRESH_EXPIRES_DAYS', '7'), 10);
-    const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + refreshDays);
-
-    await this.prisma.refreshToken.create({
-      data: { token: refreshToken, userId, expiresAt },
-    });
-
-    return {
-      accessToken,
-      refreshToken,
-      expiresIn: this.config.get('JWT_EXPIRES_IN', '15m'),
-      user: { id: userId, email, roleName: role.name, permissions },
     };
   }
 }

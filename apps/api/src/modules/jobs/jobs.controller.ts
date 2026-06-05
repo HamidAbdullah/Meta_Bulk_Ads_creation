@@ -17,7 +17,7 @@ export class JobsController {
   @RequirePermissions(PERMISSIONS.JOBS_WRITE)
   @ApiOperation({ summary: 'Create upload job draft' })
   create(@CurrentUser() user: AuthUser, @Body() dto: CreateJobDto) {
-    return this.jobsService.create(user.id, dto);
+    return this.jobsService.create(user, dto);
   }
 
   @Get()
@@ -30,30 +30,30 @@ export class JobsController {
     @Query('page', new DefaultValuePipe(1), ParseIntPipe) page?: number,
     @Query('limit', new DefaultValuePipe(20), ParseIntPipe) limit?: number,
   ) {
-    return this.jobsService.findAll(user.id, user.roleName, { status, page, limit, metaAccountId, search });
+    return this.jobsService.findAll(user, { status, page, limit, metaAccountId, search });
   }
 
   @Get(':id')
   @RequirePermissions(PERMISSIONS.JOBS_READ)
   findOne(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.jobsService.findOne(id, user.id, user.roleName);
+    return this.jobsService.findOne(id, user);
   }
 
   @Post(':id/cancel')
   @RequirePermissions(PERMISSIONS.JOBS_CANCEL)
   cancel(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.jobsService.cancel(id, user.id, user.roleName);
+    return this.jobsService.cancel(id, user);
   }
 
   @Post(':id/retry')
   @RequirePermissions(PERMISSIONS.JOBS_RETRY)
   retry(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.jobsService.retry(id, user.id, user.roleName);
+    return this.jobsService.retry(id, user);
   }
 
   @Get(':id/logs')
   @RequirePermissions(PERMISSIONS.LOGS_READ)
   logs(@CurrentUser() user: AuthUser, @Param('id') id: string) {
-    return this.jobsService.getLogs(id, user.id, user.roleName);
+    return this.jobsService.getLogs(id, user);
   }
 }

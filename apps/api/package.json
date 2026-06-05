@@ -13,6 +13,8 @@
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:seed": "ts-node prisma/seed.ts",
+    "org:migrate": "ts-node prisma/migrate-organizations.ts",
+    "audit:tenant": "ts-node prisma/audit-tenant-data.ts",
     "worker": "node dist/worker"
   },
   "dependencies": {

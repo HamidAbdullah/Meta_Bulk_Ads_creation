@@ -16,19 +16,19 @@ export class MetaObjectiveService {
   ) {}
 
   async validateCompatibility(
-    userId: string,
+    organizationId: string,
     campaignId: string,
     adSetId: string,
     cta: string,
     destinationUrl: string,
     refreshFromMeta = true,
   ): Promise<ObjectiveCompatibilityResult> {
-    const context = await this.resolveTargetingContext(userId, campaignId, adSetId, refreshFromMeta);
+    const context = await this.resolveTargetingContext(organizationId, campaignId, adSetId, refreshFromMeta);
     return validateWebsiteTrafficAdCompatibility(context, { cta, destinationUrl });
   }
 
   async validateJob(
-    userId: string,
+    organizationId: string,
     job: {
       campaignId: string;
       adSetId: string;
@@ -37,7 +37,7 @@ export class MetaObjectiveService {
     },
   ): Promise<ObjectiveCompatibilityResult> {
     return this.validateCompatibility(
-      userId,
+      organizationId,
       job.campaignId,
       job.adSetId,
       job.cta,
@@ -47,16 +47,16 @@ export class MetaObjectiveService {
   }
 
   private async resolveTargetingContext(
-    userId: string,
+    organizationId: string,
     campaignDbId: string,
     adSetDbId: string,
     refreshFromMeta: boolean,
   ) {
     const campaign = await this.prisma.campaign.findFirst({
-      where: { id: campaignDbId },
+      where: { id: campaignDbId, organizationId },
       include: { metaAccount: true },
     });
-    if (!campaign || campaign.metaAccount.userId !== userId) {
+    if (!campaign) {
       throw new NotFoundException('Campaign not found');
     }
 

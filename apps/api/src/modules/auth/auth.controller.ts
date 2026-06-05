@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, Req, Headers } from '@nestjs/common';
+import { Body, Controller, Get, NotFoundException, Post, Req, Headers } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { Request } from 'express';
 import { AuthService } from './auth.service';
@@ -57,6 +57,9 @@ export class AuthController {
   @Get('facebook/debug')
   @ApiOperation({ summary: 'Facebook auth diagnostic (Firebase flow)' })
   facebookDebug() {
+    if (process.env.NODE_ENV === 'production') {
+      throw new NotFoundException();
+    }
     return this.facebookAuthService.getDebugInfo();
   }
 

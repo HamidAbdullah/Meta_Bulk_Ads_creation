@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { JobStatus } from '@prisma/client';
 import type { ValidationReport } from '@bulk-ads/shared';
+import type { AuthUser } from '../../common/decorators/current-user.decorator';
 import { PrismaService } from '../../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import { ValidationService } from '../validation/validation.service';
@@ -20,18 +21,18 @@ export class UploadService {
 
   async validateUpload(
     jobId: string,
-    userId: string,
+    user: AuthUser,
     files: Express.Multer.File[],
     relativePaths?: string[],
   ) {
-    const job = await this.getJobForUser(jobId, userId);
+    const job = await this.getJobForOrg(jobId, user.orgId);
     await this.prisma.uploadJob.update({
       where: { id: jobId },
       data: { status: JobStatus.VALIDATING },
     });
 
     const report = await this.validation.validateFromUpload(files, relativePaths);
-    const objectiveCheck = await this.metaObjectiveService.validateJob(userId, {
+    const objectiveCheck = await this.metaObjectiveService.validateJob(user.orgId, {
       campaignId: job.campaignId,
       adSetId: job.adSetId,
       cta: job.cta,
@@ -50,14 +51,14 @@ export class UploadService {
     });
 
     if (mergedReport.valid) {
-      await this.persistCreativeGroups(jobId, storagePath, mergedReport);
+      await this.persistCreativeGroups(jobId, user.orgId, storagePath, mergedReport);
     }
 
     return { jobId, report: mergedReport, storagePath };
   }
 
-  async launch(jobId: string, userId: string, dto: LaunchJobDto) {
-    const job = await this.getJobForUser(jobId, userId);
+  async launch(jobId: string, user: AuthUser, dto: LaunchJobDto) {
+    const job = await this.getJobForOrg(jobId, user.orgId);
     if (!job.validationReport) {
       throw new BadRequestException('Run validation before launch');
     }
@@ -68,7 +69,7 @@ export class UploadService {
       );
     }
 
-    const objectiveCheck = await this.metaObjectiveService.validateJob(userId, {
+    const objectiveCheck = await this.metaObjectiveService.validateJob(user.orgId, {
       campaignId: job.campaignId,
       adSetId: job.adSetId,
       cta: job.cta,
@@ -120,6 +121,7 @@ export class UploadService {
 
   private async persistCreativeGroups(
     jobId: string,
+    organizationId: string,
     storagePath: string,
     report: { creatives: { index: string; valid: boolean }[] },
   ) {
@@ -129,13 +131,14 @@ export class UploadService {
 
     for (const group of groups) {
       const cg = await this.prisma.creativeGroup.create({
-        data: { uploadJobId: jobId, index: group.index },
+        data: { organizationId, uploadJobId: jobId, index: group.index },
       });
 
       for (const [folder, asset] of Object.entries(group.assets)) {
         if (!asset) continue;
         await this.prisma.asset.create({
           data: {
+            organizationId,
             creativeGroupId: cg.id,
             type: this.validation.folderToAssetType(folder),
             filename: asset.filename,
@@ -151,8 +154,8 @@ export class UploadService {
     });
   }
 
-  private async getJobForUser(jobId: string, userId: string) {
-    const job = await this.prisma.uploadJob.findFirst({ where: { id: jobId, userId } });
+  private async getJobForOrg(jobId: string, organizationId: string) {
+    const job = await this.prisma.uploadJob.findFirst({ where: { id: jobId, organizationId } });
     if (!job) throw new NotFoundException('Job not found');
     return job;
   }

@@ -13,6 +13,17 @@ export class TokenEncryptionService implements OnModuleInit {
   constructor(private config: ConfigService) {}
 
   onModuleInit() {
+    if (process.env.NODE_ENV === 'production') {
+      const secret = this.config.get<string>('TOKEN_ENCRYPTION_KEY')?.trim();
+      if (!secret || secret.length < 32) {
+        throw new Error(
+          'TOKEN_ENCRYPTION_KEY must be at least 32 characters in production.',
+        );
+      }
+      this.key = scryptSync(secret, 'bulk-ads-token-salt', 32);
+      return;
+    }
+
     const secret = this.config.get<string>('TOKEN_ENCRYPTION_KEY')?.trim();
     if (!secret || secret.length < 32) {
       const fallback = this.config.get<string>('JWT_SECRET', 'dev-only-change-me-in-production');

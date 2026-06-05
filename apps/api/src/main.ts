@@ -5,8 +5,11 @@ import { Logger } from 'nestjs-pino';
 import helmet from 'helmet';
 import * as cookieParser from 'cookie-parser';
 import { AppModule } from './app.module';
+import { assertProductionSecrets, assertSystemTokenNotAllowedInProduction } from './config/local.config';
 
 async function bootstrap() {
+  assertSystemTokenNotAllowedInProduction();
+  assertProductionSecrets();
   const app = await NestFactory.create(AppModule, { bufferLogs: true });
   app.useLogger(app.get(Logger));
   app.use(helmet());
