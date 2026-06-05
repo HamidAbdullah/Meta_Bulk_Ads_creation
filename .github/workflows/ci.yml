@@ -49,12 +49,20 @@ jobs:
       - name: Generate Prisma client
         run: pnpm --filter @bulk-ads/api prisma:generate
         env:
-          DATABASE_URL: postgresql://bulkads:bulkads@localhost:5432/bulkads
+          DATABASE_URL: postgresql://bulkads:bulkads@localhost:5432/bulkads?schema=public&connection_limit=5
+          DIRECT_DATABASE_URL: postgresql://bulkads:bulkads@localhost:5432/bulkads?schema=public
 
       - name: Run migrations
         run: cd apps/api && npx prisma migrate deploy
         env:
-          DATABASE_URL: postgresql://bulkads:bulkads@localhost:5432/bulkads
+          DATABASE_URL: postgresql://bulkads:bulkads@localhost:5432/bulkads?schema=public&connection_limit=5
+          DIRECT_DATABASE_URL: postgresql://bulkads:bulkads@localhost:5432/bulkads?schema=public
+
+      - name: Validate migrations
+        run: pnpm db:validate
+        env:
+          DATABASE_URL: postgresql://bulkads:bulkads@localhost:5432/bulkads?schema=public&connection_limit=5
+          DIRECT_DATABASE_URL: postgresql://bulkads:bulkads@localhost:5432/bulkads?schema=public
 
       - name: Lint API
         run: pnpm --filter @bulk-ads/api lint

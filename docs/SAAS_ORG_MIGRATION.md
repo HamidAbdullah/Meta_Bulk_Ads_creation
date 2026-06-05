@@ -99,7 +99,7 @@ For each existing user:
 
 ```bash
 cd apps/api
-npx prisma db push          # apply schema
+pnpm db:deploy              # apply migrations (PostgreSQL)
 npx prisma generate
 pnpm org:migrate            # backfill existing data
 pnpm prisma:seed            # SUPER_ADMIN + platform permissions
@@ -123,24 +123,20 @@ Script: `apps/api/prisma/migrate-organizations.ts` — idempotent, safe to re-ru
 - `main.ts` throws on bootstrap if flag is set in production
 - Prevents shared Meta assets across organizations
 
-## PostgreSQL migration checklist
+## PostgreSQL (completed)
 
-Current dev DB uses SQLite. Before production:
+All environments use PostgreSQL 16. See [DATABASE.md](./DATABASE.md).
 
-| Item | SQLite | PostgreSQL action |
-|------|--------|-------------------|
-| Provider | `provider = "sqlite"` | Change to `postgresql`, set `DATABASE_URL` |
-| UUIDs | `@default(uuid())` | Compatible (use `gen_random_uuid()` or keep app-generated) |
-| JSON fields | `Json` type | Native `jsonb` — no code change |
-| Booleans | Works | Native `boolean` |
-| DateTime | ISO strings | `timestamptz` recommended |
-| Unique nullable | `organizationId` nullable during migration | After backfill, consider `NOT NULL` migration |
-| Indexes | `@@index([organizationId, status])` | Recreate on Postgres |
-| Concurrent writes | Single-file lock | Enable connection pooling (PgBouncer) |
-| Migrations | `db push` in dev | Use `prisma migrate deploy` in CI/prod |
-| Full-text / search | Limited | Add GIN indexes if needed later |
+| Item | Status |
+|------|--------|
+| Provider | `postgresql` in `schema.prisma` |
+| Migrations | Versioned under `prisma/migrations/` |
+| Connection pooling | `connection_limit` on `DATABASE_URL` |
+| Direct URL | `DIRECT_DATABASE_URL` for migrations |
+| Tenant indexes | `organization_id` indexed on tenant tables |
+| FK on assets/creatives/ads | `organizationId` → `organizations` |
 
-### Recommended prod steps
+### Production steps
 
 1. Provision PostgreSQL 15+
 2. Update `schema.prisma` datasource to `postgresql`

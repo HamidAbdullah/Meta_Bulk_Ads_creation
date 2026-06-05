@@ -26,13 +26,14 @@ BulkAdsCreation/
 └── docker-compose.yml
 ```
 
-## Quick Start (Local — no Docker)
+## Quick Start (Local)
 
-Uses **SQLite** (file on disk), **no Redis**, and a **mock Meta API**. No Postgres or Facebook app required.
+Uses **PostgreSQL** (Docker), **no Redis** in sync-queue mode, and a **mock Meta API**. No Facebook app required for basic dev.
 
 ```bash
 pnpm install
-pnpm local:setup   # SQLite DB + admin user + demo Meta account
+cp .env.example .env
+pnpm local:setup   # Postgres + migrations + admin user + demo Meta account
 pnpm dev
 ```
 
@@ -44,18 +45,16 @@ pnpm dev
 
 **Default login:** `admin@bulkads.local` / `Admin123!@#`
 
-When you're ready for production, set `LOCAL_DEV=false`, use PostgreSQL (`DATABASE_URL`), and start Redis — see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+See [docs/DATABASE.md](docs/DATABASE.md) for connection pooling, migrations, and production checks.
 
-## Quick Start (Docker — Postgres + Redis)
+## Quick Start (Docker — full stack)
 
 ```bash
 cp .env.example .env
-# Set LOCAL_DEV=false and DATABASE_URL to PostgreSQL
-docker compose up -d postgres redis
-pnpm install
-pnpm db:migrate && pnpm db:seed
-pnpm dev
+docker compose up -d
 ```
+
+API and worker containers run `prisma migrate deploy` on startup.
 
 ## Creative Folder Format
 
@@ -68,6 +67,7 @@ MainFolder/
 
 ## Documentation
 
+- [Database (PostgreSQL)](docs/DATABASE.md)
 - [Meta / Firebase setup](docs/META_SETUP.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [API Reference](docs/API.md)

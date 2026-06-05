@@ -34,7 +34,8 @@ services:
     ports:
       - '4000:4000'
     environment:
-      DATABASE_URL: postgresql://bulkads:bulkads@postgres:5432/bulkads?schema=public
+      DATABASE_URL: postgresql://bulkads:bulkads@postgres:5432/bulkads?schema=public&connection_limit=10&pool_timeout=20
+      DIRECT_DATABASE_URL: postgresql://bulkads:bulkads@postgres:5432/bulkads?schema=public
       REDIS_HOST: redis
       REDIS_PORT: 6379
       PORT: 4000
@@ -62,7 +63,8 @@ services:
       dockerfile: apps/api/Dockerfile
     command: ['node', 'dist/main']
     environment:
-      DATABASE_URL: postgresql://bulkads:bulkads@postgres:5432/bulkads?schema=public
+      DATABASE_URL: postgresql://bulkads:bulkads@postgres:5432/bulkads?schema=public&connection_limit=10&pool_timeout=20
+      DIRECT_DATABASE_URL: postgresql://bulkads:bulkads@postgres:5432/bulkads?schema=public
       REDIS_HOST: redis
       REDIS_PORT: 6379
       NODE_ENV: production

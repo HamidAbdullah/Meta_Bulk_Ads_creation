@@ -5,11 +5,22 @@ import { Logger } from 'nestjs-pino';
 import helmet from 'helmet';
 import * as cookieParser from 'cookie-parser';
 import { AppModule } from './app.module';
-import { assertProductionSecrets, assertSystemTokenNotAllowedInProduction } from './config/local.config';
+import {
+  assertProductionSecrets,
+  assertSystemTokenNotAllowedInProduction,
+} from './config/local.config';
+import {
+  assertPostgresDatabaseUrl,
+  assertProductionDatabaseConfig,
+} from './config/database.config';
+import { PrismaService } from './prisma/prisma.service';
 
 async function bootstrap() {
   assertSystemTokenNotAllowedInProduction();
+  assertPostgresDatabaseUrl();
   assertProductionSecrets();
+  assertProductionDatabaseConfig();
+
   const app = await NestFactory.create(AppModule, { bufferLogs: true });
   app.useLogger(app.get(Logger));
   app.use(helmet());
@@ -37,6 +48,13 @@ async function bootstrap() {
   SwaggerModule.setup('api/docs', app, document);
 
   const port = process.env.PORT ?? 4000;
+
+  const prisma = app.get(PrismaService);
+  const dbStatus = await prisma.validateConnection();
+  app.get(Logger).log(
+    `Database ready (${dbStatus.engine}, ${dbStatus.migrationCount} migration(s))`,
+  );
+
   await app.listen(port);
   console.log(`API running on http://localhost:${port}`);
   console.log(`Swagger: http://localhost:${port}/api/docs`);

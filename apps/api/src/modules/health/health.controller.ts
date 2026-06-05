@@ -13,8 +13,12 @@ export class HealthController {
   @ApiOperation({ summary: 'Health check' })
   async check() {
     try {
-      await this.prisma.$queryRaw`SELECT 1`;
-      return { status: 'ok', timestamp: new Date().toISOString() };
+      const [{ version }] = await this.prisma.$queryRaw<{ version: string }[]>`SELECT version()`;
+      return {
+        status: 'ok',
+        database: version.toLowerCase().includes('postgresql') ? 'postgresql' : 'unknown',
+        timestamp: new Date().toISOString(),
+      };
     } catch {
       return { status: 'degraded', timestamp: new Date().toISOString() };
     }

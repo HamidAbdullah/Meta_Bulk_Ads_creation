@@ -14,11 +14,8 @@
 cp .env.example .env
 # Edit META_APP_ID, META_APP_SECRET, META_PAGE_ID
 
-docker compose up -d postgres redis
 pnpm install
-pnpm --filter @bulk-ads/shared build
-cd apps/api && npx prisma migrate dev --name init && npx prisma db seed
-cd ../..
+pnpm local:setup   # starts Postgres, runs migrations, seeds
 pnpm dev
 ```
 
@@ -45,6 +42,7 @@ docker compose up --build
 kubectl apply -f k8s/namespace.yaml
 kubectl create secret generic bulk-ads-secrets -n bulk-ads \
   --from-literal=DATABASE_URL=postgresql://... \
+  --from-literal=DIRECT_DATABASE_URL=postgresql://... \
   --from-literal=JWT_SECRET=... \
   --from-literal=META_APP_SECRET=...
 ```
@@ -65,7 +63,8 @@ See `.env.example` for full list. Critical production vars:
 
 | Variable | Description |
 |----------|-------------|
-| DATABASE_URL | PostgreSQL connection |
+| DATABASE_URL | Pooled PostgreSQL connection (API/worker) |
+| DIRECT_DATABASE_URL | Direct Postgres URL for migrations (required in production) |
 | REDIS_HOST | BullMQ broker |
 | JWT_SECRET | 32+ char random string |
 | META_APP_ID/SECRET | Meta OAuth |

@@ -3,8 +3,9 @@ generator client {
 }
 
 datasource db {
-  provider = "sqlite"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_DATABASE_URL")
 }
 
 enum UserStatus {
@@ -136,6 +137,9 @@ model Organization {
   campaigns             Campaign[]
   uploadJobs            UploadJob[]
   creativeGroups        CreativeGroup[]
+  assets                Asset[]
+  metaCreatives         MetaCreative[]
+  metaAds               MetaAd[]
   createdAt             DateTime             @default(now()) @map("created_at")
   updatedAt             DateTime             @updatedAt @map("updated_at")
 
@@ -155,6 +159,7 @@ model OrganizationMember {
 
   @@unique([organizationId, userId])
   @@index([userId])
+  @@index([organizationId])
   @@map("organization_members")
 }
 
@@ -171,6 +176,8 @@ model Subscription {
   createdAt            DateTime           @default(now()) @map("created_at")
   updatedAt            DateTime           @updatedAt @map("updated_at")
 
+  @@index([stripeCustomerId])
+  @@index([status])
   @@map("subscriptions")
 }
 
@@ -186,6 +193,7 @@ model UsageRecord {
   updatedAt        DateTime     @updatedAt @map("updated_at")
 
   @@unique([organizationId, period])
+  @@index([organizationId])
   @@map("usage_records")
 }
 
@@ -253,6 +261,7 @@ model RefreshToken {
   createdAt DateTime @default(now()) @map("created_at")
 
   @@index([userId])
+  @@index([expiresAt])
   @@map("refresh_tokens")
 }
 
@@ -294,6 +303,7 @@ model FacebookAccount {
 
   @@unique([organizationId, facebookUserId])
   @@index([userId])
+  @@index([organizationId])
   @@map("facebook_accounts")
 }
 
@@ -313,6 +323,7 @@ model MetaAdAccount {
   updatedAt         DateTime        @updatedAt @map("updated_at")
 
   @@unique([facebookAccountId, metaAdAccountId])
+  @@index([facebookAccountId])
   @@map("meta_ad_accounts")
 }
 
@@ -365,6 +376,8 @@ model MetaBusiness {
   updatedAt         DateTime        @updatedAt @map("updated_at")
 
   @@unique([facebookAccountId, businessId])
+  @@index([organizationId])
+  @@index([userId])
   @@map("meta_businesses")
 }
 
@@ -392,6 +405,7 @@ model MetaAccount {
 
   @@unique([organizationId, metaAccountId])
   @@index([userId])
+  @@index([organizationId])
   @@map("meta_accounts")
 }
 
@@ -417,6 +431,8 @@ model Campaign {
   updatedAt          DateTime       @default(now()) @updatedAt @map("updated_at")
 
   @@unique([metaAccountId, metaCampaignId])
+  @@index([organizationId])
+  @@index([metaAccountId])
   @@map("campaigns")
 }
 
@@ -439,6 +455,7 @@ model AdSet {
   updatedAt         DateTime       @default(now()) @updatedAt @map("updated_at")
 
   @@unique([campaignId, metaAdSetId])
+  @@index([campaignId])
   @@map("ad_sets")
 }
 
@@ -479,6 +496,7 @@ model UploadJob {
   @@index([organizationId, status])
   @@index([userId, status])
   @@index([status, createdAt])
+  @@index([organizationId, createdAt])
   @@map("upload_jobs")
 }
 
@@ -498,12 +516,14 @@ model CreativeGroup {
 
   @@unique([uploadJobId, index])
   @@index([uploadJobId, status])
+  @@index([organizationId])
   @@map("creative_groups")
 }
 
 model Asset {
   id              String            @id @default(uuid())
   organizationId  String?           @map("organization_id")
+  organization    Organization?     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   creativeGroupId String            @map("creative_group_id")
   creativeGroup   CreativeGroup     @relation(fields: [creativeGroupId], references: [id], onDelete: Cascade)
   type            AssetType
@@ -520,12 +540,16 @@ model Asset {
   createdAt       DateTime          @default(now()) @map("created_at")
   updatedAt       DateTime          @updatedAt @map("updated_at")
 
+  @@index([creativeGroupId])
+  @@index([organizationId])
+  @@index([uploadStatus])
   @@map("assets")
 }
 
 model MetaCreative {
   id              String        @id @default(uuid())
   organizationId  String?       @map("organization_id")
+  organization    Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   creativeGroupId String        @unique @map("creative_group_id")
   creativeGroup   CreativeGroup @relation(fields: [creativeGroupId], references: [id], onDelete: Cascade)
   metaCreativeId  String?       @map("meta_creative_id")
@@ -534,12 +558,15 @@ model MetaCreative {
   createdAt       DateTime      @default(now()) @map("created_at")
   updatedAt       DateTime      @updatedAt @map("updated_at")
 
+  @@index([organizationId])
+  @@index([status])
   @@map("meta_creatives")
 }
 
 model MetaAd {
   id              String        @id @default(uuid())
   organizationId  String?       @map("organization_id")
+  organization    Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   creativeGroupId String        @unique @map("creative_group_id")
   creativeGroup   CreativeGroup @relation(fields: [creativeGroupId], references: [id], onDelete: Cascade)
   metaAdId        String?  @map("meta_ad_id")
@@ -550,6 +577,8 @@ model MetaAd {
   createdAt       DateTime @default(now()) @map("created_at")
   updatedAt       DateTime @updatedAt @map("updated_at")
 
+  @@index([organizationId])
+  @@index([status])
   @@map("meta_ads")
 }
 
@@ -581,6 +610,7 @@ model AuditLog {
 
   @@index([userId, createdAt])
   @@index([resource, resourceId])
+  @@index([createdAt])
   @@map("audit_logs")
 }
 

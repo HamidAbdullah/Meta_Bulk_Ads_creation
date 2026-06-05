@@ -2,6 +2,9 @@
   "name": "@bulk-ads/api",
   "version": "1.0.0",
   "private": true,
+  "prisma": {
+    "seed": "ts-node prisma/seed.ts"
+  },
   "scripts": {
     "build": "nest build",
     "dev": "nest start --watch",
@@ -12,7 +15,9 @@
     "test:e2e": "jest --config ./test/jest-e2e.json",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
+    "prisma:deploy": "prisma migrate deploy",
     "prisma:seed": "ts-node prisma/seed.ts",
+    "db:validate": "ts-node prisma/validate-migrations.ts",
     "org:migrate": "ts-node prisma/migrate-organizations.ts",
     "audit:tenant": "ts-node prisma/audit-tenant-data.ts",
     "worker": "node dist/worker"
