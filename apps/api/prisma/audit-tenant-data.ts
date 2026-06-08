@@ -2,6 +2,7 @@
  * Read-only tenant + Facebook account audit. Safe to run in any environment.
  * Usage: pnpm --filter @bulk-ads/api audit:tenant
  */
+import './load-env';
 import { PrismaClient } from '@prisma/client';
 
 const prisma = new PrismaClient();

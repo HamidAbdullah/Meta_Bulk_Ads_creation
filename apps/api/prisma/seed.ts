@@ -1,3 +1,4 @@
+import './load-env';
 import { PrismaClient, OrganizationRole, SubscriptionPlan, SubscriptionStatus } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
 import { PERMISSIONS, PLATFORM_PERMISSIONS, ROLE_PERMISSIONS, ROLES } from '@bulk-ads/shared';

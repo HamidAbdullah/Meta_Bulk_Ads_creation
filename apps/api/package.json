@@ -2,9 +2,6 @@
   "name": "@bulk-ads/api",
   "version": "1.0.0",
   "private": true,
-  "prisma": {
-    "seed": "ts-node prisma/seed.ts"
-  },
   "scripts": {
     "build": "nest build",
     "dev": "nest start --watch",
@@ -42,8 +39,9 @@
     "class-transformer": "^0.5.1",
     "class-validator": "^0.14.1",
     "cookie-parser": "^1.4.7",
-    "form-data": "^4.0.1",
     "csurf": "^1.11.0",
+    "dotenv": "^17.4.2",
+    "form-data": "^4.0.1",
     "helmet": "^8.0.0",
     "ioredis": "^5.4.2",
     "nestjs-pino": "^4.2.0",
@@ -68,7 +66,7 @@
     "@types/express": "^5.0.0",
     "@types/jest": "^29.5.14",
     "@types/multer": "^1.4.12",
-    "@types/node": "^22.10.2",
+    "@types/node": "^22.19.19",
     "@types/passport-jwt": "^4.0.1",
     "@types/uuid": "^10.0.0",
     "jest": "^29.7.0",

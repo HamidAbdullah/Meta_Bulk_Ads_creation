@@ -4,7 +4,6 @@ apps/api/prisma/dev.db-journal
 apps/api/prisma/prisma/
 dist
 .next
-.env
 .env.local
 .env.*.local
 *.log

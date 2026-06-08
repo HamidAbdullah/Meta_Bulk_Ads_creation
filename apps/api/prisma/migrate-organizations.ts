@@ -4,6 +4,7 @@
  *
  * Usage: pnpm --filter @bulk-ads/api org:migrate
  */
+import './load-env';
 import {
   PrismaClient,
   OrganizationRole,
