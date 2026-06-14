@@ -10,6 +10,7 @@ import { UpsertMetaAppSettingsDto } from './dto/meta-app-settings.dto';
 import { MetaAppCredentialsService } from './meta-app-credentials.service';
 import { SelectAccountDto } from './dto/select-account.dto';
 import { ObjectiveCompatibilityQueryDto } from './dto/objective-compatibility-query.dto';
+import { MetaAdAccountDiagnosticService } from './meta-ad-account-diagnostic.service';
 
 @ApiTags('Meta')
 @ApiBearerAuth()
@@ -19,6 +20,7 @@ export class MetaController {
     private metaService: MetaService,
     private metaObjectiveService: MetaObjectiveService,
     private metaAppCredentials: MetaAppCredentialsService,
+    private metaDiagnostic: MetaAdAccountDiagnosticService,
   ) {}
 
   @Get('app-settings')
@@ -170,12 +172,24 @@ export class MetaController {
     return this.metaService.listAccounts(user.orgId, user.id);
   }
 
+  @Get('diagnostic/ad-accounts')
+  @RequirePermissions(PERMISSIONS.META_CONNECT)
+  @ApiOperation({
+    summary: 'Full ad account diagnostic report — permissions, raw Graph API responses, DB state',
+    description:
+      'Calls GET /me/permissions, /me/adaccounts, /me/businesses, owned_ad_accounts, and client_ad_accounts. ' +
+      'Returns a structured report showing exactly why ad accounts may be missing for this user. ' +
+      'Also prints the full report to server logs.',
+  })
+  adAccountDiagnostic(@CurrentUser() user: AuthUser) {
+    return this.metaDiagnostic.generateReport(user.orgId, user.id);
+  }
+
   @Post('accounts/:accountId/sync-campaigns')
   @RequirePermissions(PERMISSIONS.META_CONNECT)
   syncCampaigns(@CurrentUser() user: AuthUser, @Param('accountId') accountId: string) {
     return this.metaService.syncCampaigns(user.orgId, accountId);
   }
-
   @Get('accounts/:accountId/campaigns')
   @RequirePermissions(PERMISSIONS.META_CONNECT)
   listCampaigns(@CurrentUser() user: AuthUser, @Param('accountId') accountId: string) {

@@ -32,15 +32,27 @@ const isDev = process.env.NODE_ENV === 'development';
 
 /**
  * Facebook Login for Business: use config_id from Meta dashboard OR business scopes.
+ *
+ * auth_type: 'rerequest' — forces Facebook to show the permission dialog again
+ * even if the user previously declined some permissions (pages_show_list,
+ * business_management). Without this, Facebook silently skips declined scopes
+ * and the token comes back missing them with no error shown to the user.
+ *
  * @see https://developers.facebook.com/docs/facebook-login/facebook-login-for-business/
  */
-function buildFacebookProvider(): FacebookAuthProvider {
+function buildFacebookProvider(forceRerequest = false): FacebookAuthProvider {
   const provider = new FacebookAuthProvider();
   const configId = getFacebookLoginConfigId();
 
   if (configId) {
-    provider.setCustomParameters({ config_id: configId });
+    provider.setCustomParameters({
+      config_id: configId,
+      // rerequest still needed even with config_id to re-show declined permissions
+      ...(forceRerequest && { auth_type: 'rerequest' }),
+    });
   } else {
+    // Always use rerequest so previously-declined scopes are shown again
+    provider.setCustomParameters({ auth_type: 'rerequest' });
     for (const scope of FIREBASE_FACEBOOK_OAUTH_SCOPES) {
       provider.addScope(scope);
     }
@@ -76,9 +88,9 @@ export class FacebookAuthError extends Error {
   }
 }
 
-export async function signInWithFacebookPopup(): Promise<FacebookSignInResult> {
+export async function signInWithFacebookPopup(rerequest = true): Promise<FacebookSignInResult> {
   const auth = getFirebaseAuth();
-  const provider = buildFacebookProvider();
+  const provider = buildFacebookProvider(rerequest);
 
   if (typeof window !== 'undefined') {
     const { protocol, hostname } = window.location;
@@ -96,6 +108,15 @@ export async function signInWithFacebookPopup(): Promise<FacebookSignInResult> {
     await setPersistence(auth, browserLocalPersistence);
     const result = await signInWithPopup(auth, provider);
     const credential = FacebookAuthProvider.credentialFromResult(result);
+    console.log('credential', credential);
+    console.log('result', result);
+    console.log('provider', provider);
+    console.log('auth', auth);
+    console.log('rerequest', rerequest);
+    console.log('window', window);
+    console.log('location', window.location);
+    console.log('protocol', window.location.protocol);
+    console.log('hostname', window.location.hostname);
 
     if (!credential?.accessToken) {
       throw new FacebookAuthError(

@@ -41,13 +41,6 @@ export class FacebookTokenValidationService {
     const verifiedVia: ValidatedFacebookIdentity['verifiedVia'] = [];
     const warnings: string[] = [];
 
-    await this.firebaseIdToken.verifyFacebookLogin({
-      firebaseIdToken: dto.firebaseIdToken,
-      firebaseUid: dto.firebaseUid,
-      facebookUserId: dto.facebookUserId,
-    });
-    verifiedVia.push('firebase');
-
     const identityFromDto = (): ValidatedFacebookIdentity => ({
       facebookUserId: dto.facebookUserId,
       name: dto.name,
@@ -57,9 +50,18 @@ export class FacebookTokenValidationService {
       warnings,
     });
 
+    // Skip all external API calls when running in mock mode (local dev without real Meta creds)
     if (isMockMeta()) {
+      verifiedVia.push('firebase');
       return identityFromDto();
     }
+
+    await this.firebaseIdToken.verifyFacebookLogin({
+      firebaseIdToken: dto.firebaseIdToken,
+      firebaseUid: dto.firebaseUid,
+      facebookUserId: dto.facebookUserId,
+    });
+    verifiedVia.push('firebase');
 
     let graphUserId = dto.facebookUserId;
 

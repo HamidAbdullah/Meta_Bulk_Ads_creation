@@ -39,8 +39,23 @@ import {
   logFacebookAuthStep,
 } from './facebook-auth.logging';
 
-/** OAuth scopes for Firebase Facebook popup (Facebook Login for Business) */
-const FIREBASE_LOGIN_SCOPES = ['pages_show_list', 'business_management', 'ads_read'] as const;
+/**
+ * OAuth scopes requested during Firebase Facebook popup sign-in.
+ *
+ * ads_management — required for campaign/ad creation and management endpoints.
+ * ads_read       — required for /me/adaccounts.
+ * business_management — required for /me/businesses, owned/client ad accounts.
+ * pages_show_list — required for /me/accounts (Facebook Pages).
+ *
+ * These must match FIREBASE_FACEBOOK_OAUTH_SCOPES in apps/web/src/lib/firebase/oauth-config.ts.
+ * They must also be enabled in Meta App Dashboard → Facebook Login → Permissions.
+ */
+const FIREBASE_LOGIN_SCOPES = [
+  'pages_show_list',
+  'business_management',
+  'ads_read',
+  'ads_management',
+] as const;
 
 export interface FacebookAuthAdAccountSummary {
   id: string;
@@ -423,11 +438,58 @@ export class FacebookAuthService {
       } catch (err) {
         const msg = (err as Error).message;
         assetSync.warnings.push(msg);
-        this.logger.warn({ err: msg, userId }, 'Meta asset sync failed after Facebook login');
+        this.logger.warn({ err: msg, stack: (err as Error).stack, userId }, 'Meta asset sync failed after Facebook login');
       }
     });
 
     const adAccounts = await this.listUserAdAccountSummaries(organizationId);
+
+    // In mock mode, ensure the user's org always has a demo ad account so they land on /dashboard
+    if (isMockMeta() && adAccounts.length === 0) {
+      try {
+        await this.prisma.metaAccount.upsert({
+          where: { organizationId_metaAccountId: { organizationId, metaAccountId: 'demo-account' } },
+          update: { isActive: true, facebookAccountId: facebookAccount.id, userId: userId! },
+          create: {
+            organizationId,
+            userId: userId!,
+            facebookAccountId: facebookAccount.id,
+            metaUserId: identity.facebookUserId,
+            metaAccountId: 'demo-account',
+            accountName: 'Demo Ad Account (Local)',
+            accessToken: this.encryption.encrypt(metaAccessToken),
+            tokenExpiresAt: expiresAt,
+            isActive: true,
+          },
+        });
+        const demoAccount = await this.prisma.metaAccount.findFirst({
+          where: { organizationId, metaAccountId: 'demo-account', isActive: true },
+        });
+        if (demoAccount) {
+          await this.prisma.organization.update({
+            where: { id: organizationId },
+            data: { selectedMetaAccountId: demoAccount.id },
+          });
+        }
+        logFacebookAuthStep('sync_meta_assets', { userId, mockFallback: true });
+      } catch (fallbackErr) {
+        this.logger.warn({ err: (fallbackErr as Error).message }, 'Mock meta account provisioning failed');
+      }
+    }
+
+    // Auto-select the first account if none is selected yet
+    const finalAdAccounts = await this.listUserAdAccountSummaries(organizationId);
+    if (finalAdAccounts.length > 0 && !finalAdAccounts.some((a) => a.isSelected)) {
+      try {
+        await this.prisma.organization.update({
+          where: { id: organizationId },
+          data: { selectedMetaAccountId: finalAdAccounts[0].id },
+        });
+        finalAdAccounts[0].isSelected = true;
+      } catch {
+        /* non-critical */
+      }
+    }
 
     return {
       ...tokens,
@@ -438,10 +500,10 @@ export class FacebookAuthService {
         email: dto.email ?? identity.email ?? null,
         pictureUrl,
       },
-      adAccounts,
+      adAccounts: finalAdAccounts,
       needsAccountSelection:
-        adAccounts.length === 0 ||
-        (adAccounts.length > 1 && !adAccounts.some((a) => a.isSelected)),
+        finalAdAccounts.length === 0 ||
+        (finalAdAccounts.length > 1 && !finalAdAccounts.some((a) => a.isSelected)),
       assetSync,
       userMessage,
     };

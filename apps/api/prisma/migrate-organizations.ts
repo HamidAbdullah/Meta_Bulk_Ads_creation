@@ -5,12 +5,7 @@
  * Usage: pnpm --filter @bulk-ads/api org:migrate
  */
 import './load-env';
-import {
-  PrismaClient,
-  OrganizationRole,
-  SubscriptionPlan,
-  SubscriptionStatus,
-} from '@prisma/client';
+import { PrismaClient, OrganizationRole } from '@prisma/client';
 
 const prisma = new PrismaClient();
 
@@ -40,13 +35,6 @@ async function ensureOrganizationForUser(userId: string) {
   const orgName = workspaceName(user.firstName, user.lastName, user.email);
   return prisma.$transaction(async (tx) => {
     const org = await tx.organization.create({ data: { name: orgName } });
-    await tx.subscription.create({
-      data: {
-        organizationId: org.id,
-        plan: SubscriptionPlan.FREE,
-        status: SubscriptionStatus.ACTIVE,
-      },
-    });
     const member = await tx.organizationMember.create({
       data: {
         organizationId: org.id,

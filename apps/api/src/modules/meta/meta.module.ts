@@ -4,6 +4,7 @@ import { MetaService } from './meta.service';
 import { MetaObjectiveService } from './meta-objective.service';
 import { MetaAssetSyncService } from './meta-asset-sync.service';
 import { MetaAppCredentialsService } from './meta-app-credentials.service';
+import { MetaAdAccountDiagnosticService } from './meta-ad-account-diagnostic.service';
 import { MetaController } from './meta.controller';
 import { AuditModule } from '../audit/audit.module';
 
@@ -16,6 +17,7 @@ import { AuditModule } from '../audit/audit.module';
     MetaObjectiveService,
     MetaAssetSyncService,
     MetaAppCredentialsService,
+    MetaAdAccountDiagnosticService,
   ],
   exports: [
     MetaApiService,
@@ -23,6 +25,7 @@ import { AuditModule } from '../audit/audit.module';
     MetaObjectiveService,
     MetaAssetSyncService,
     MetaAppCredentialsService,
+    MetaAdAccountDiagnosticService,
   ],
 })
 export class MetaModule {}

@@ -2,13 +2,31 @@ import type { FacebookAuthProvider } from "firebase/auth";
 import { firebaseConfig, isFirebaseConfigured } from "./config";
 
 /**
- * Facebook Login for Business requires at least one business permission.
- * `public_profile` alone causes: "This app needs at least one supported permission."
+ * Facebook Login for Business scopes — requested on every login popup.
+ *
+ * ads_management is required to:
+ *   - create/manage campaigns, ad sets, and ads
+ *   - call /{ad-account}/campaigns, /{ad-account}/adsets, etc.
+ *
+ * ads_read is required to:
+ *   - list ad accounts via /me/adaccounts
+ *
+ * business_management is required to:
+ *   - list Business Managers via /me/businesses
+ *   - access owned_ad_accounts and client_ad_accounts
+ *
+ * pages_show_list is required to:
+ *   - list Facebook Pages via /me/accounts
+ *
+ * Note: these scopes must also be added in your Meta App dashboard under
+ * "Facebook Login" → Permissions, and if the app is in development mode
+ * only test users/admins/developers of the app can grant them.
  */
 export const FIREBASE_FACEBOOK_OAUTH_SCOPES = [
   "pages_show_list",
   "business_management",
   "ads_read",
+  "ads_management",
 ] as const;
 
 export function getFirebaseOAuthRedirectUri(): string {

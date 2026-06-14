@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+ import { Injectable } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { randomBytes } from 'crypto';
@@ -38,7 +38,9 @@ export class AuthTokenService {
       roleName: authUser.roleName,
       orgId: authUser.orgId,
       orgRole: authUser.orgRole,
+      orgName: authUser.orgName,
       permissions: authUser.permissions,
+      isPlatformSuperAdmin: authUser.isPlatformSuperAdmin,
     };
 
     const accessToken = this.jwt.sign(payload);

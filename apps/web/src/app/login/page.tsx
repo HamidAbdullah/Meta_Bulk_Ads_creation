@@ -156,7 +156,8 @@ function LoginFormInner() {
         );
       }
       toast.success('Signed in with Facebook');
-      if (session.needsAccountSelection || !session.adAccounts?.length) {
+      // Go to dashboard if connected with at least one ad account, otherwise prompt to select
+      if (session.needsAccountSelection) {
         router.push('/meta-assets?welcome=1');
       } else {
         router.push('/dashboard');

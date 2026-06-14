@@ -14,6 +14,8 @@ export interface MetaAdAccount {
   id: string;
   name: string;
   account_status?: number;
+  currency?: string;
+  timezone_name?: string;
 }
 
 export interface MetaCampaign {
@@ -60,6 +62,34 @@ export class MetaApiService {
     this.apiVersion = config.get('META_API_VERSION', 'v21.0');
     this.baseUrl = `https://graph.facebook.com/${this.apiVersion}`;
     this.minRequestIntervalMs = parseInt(config.get('META_RATE_LIMIT_MS', '100'), 10);
+  }
+
+  /**
+   * Fetch the list of permissions the user has actually granted to the app
+   * via GET /me/permissions. This is the authoritative source — it shows the
+   * exact granted/declined state for every permission, including ones that
+   * debug_token may not list (e.g. ads_management).
+   */
+  async getGrantedPermissions(
+    accessToken: string,
+    credentials?: MetaAppCredentials,
+  ): Promise<{ permission: string; status: 'granted' | 'declined' }[]> {
+    if (isMockMeta()) {
+      return [
+        { permission: 'pages_show_list', status: 'granted' },
+        { permission: 'business_management', status: 'granted' },
+        { permission: 'ads_read', status: 'granted' },
+        { permission: 'ads_management', status: 'granted' },
+        { permission: 'public_profile', status: 'granted' },
+      ];
+    }
+    const data = await this.graphGet<{
+      data: { permission: string; status: string }[];
+    }>(accessToken, 'me/permissions', {}, credentials);
+    return (data.data ?? []).map((p) => ({
+      permission: p.permission,
+      status: p.status === 'granted' ? 'granted' : 'declined',
+    }));
   }
 
   async validateAccessToken(
@@ -238,13 +268,152 @@ export class MetaApiService {
     if (isMockMeta()) {
       return [{ id: 'act_demo-account', name: 'Demo Ad Account (Local)', account_status: 1 }];
     }
-    const data = await this.graphGet<{ data: MetaAdAccount[] }>(
-      accessToken,
-      'me/adaccounts',
-      { fields: 'id,name,account_status', limit: '500' },
-      credentials,
+
+    // Step 1: Fetch ad accounts directly accessible by the user (/me/adaccounts)
+    let directAccounts: MetaAdAccount[] = [];
+    try {
+      const data = await this.graphGet<{ data: MetaAdAccount[] }>(
+        accessToken,
+        'me/adaccounts',
+        { fields: 'id,name,account_status,currency,timezone_name', limit: '500' },
+        credentials,
+      );
+      directAccounts = data.data ?? [];
+      this.logger.log(
+        {
+          endpoint: 'me/adaccounts',
+          rawCount: directAccounts.length,
+          rawStatuses: directAccounts.map((a) => ({
+            id: a.id,
+            name: a.name,
+            account_status: a.account_status,
+          })),
+        },
+        '[AdAccounts] Raw /me/adaccounts response',
+      );
+    } catch (err) {
+      this.logger.warn(
+        { err: (err as Error).message },
+        '[AdAccounts] /me/adaccounts fetch failed',
+      );
+    }
+
+    // Step 2: Fetch business-owned and client ad accounts via Business Managers
+    let businessAccounts: MetaAdAccount[] = [];
+    try {
+      const bizData = await this.graphGet<{ data: Array<{ id: string; name: string }> }>(
+        accessToken,
+        'me/businesses',
+        { fields: 'id,name', limit: '500' },
+        credentials,
+      );
+      const businesses = bizData.data ?? [];
+      this.logger.log(
+        { businessCount: businesses.length, businesses: businesses.map((b) => ({ id: b.id, name: b.name })) },
+        '[AdAccounts] Businesses found for user',
+      );
+
+      for (const biz of businesses) {
+        // Owned ad accounts (this business owns them)
+        try {
+          const ownedData = await this.graphGet<{ data: MetaAdAccount[] }>(
+            accessToken,
+            `${biz.id}/owned_ad_accounts`,
+            { fields: 'id,name,account_status,currency,timezone_name', limit: '500' },
+            credentials,
+          );
+          const owned = ownedData.data ?? [];
+          this.logger.log(
+            {
+              businessId: biz.id,
+              businessName: biz.name,
+              endpoint: `${biz.id}/owned_ad_accounts`,
+              count: owned.length,
+              accounts: owned.map((a) => ({ id: a.id, name: a.name, account_status: a.account_status })),
+            },
+            '[AdAccounts] Business owned_ad_accounts response',
+          );
+          businessAccounts.push(...owned);
+        } catch (err) {
+          this.logger.warn(
+            { businessId: biz.id, err: (err as Error).message },
+            '[AdAccounts] owned_ad_accounts fetch failed for business',
+          );
+        }
+
+        // Client ad accounts (this business manages them as agency)
+        try {
+          const clientData = await this.graphGet<{ data: MetaAdAccount[] }>(
+            accessToken,
+            `${biz.id}/client_ad_accounts`,
+            { fields: 'id,name,account_status,currency,timezone_name', limit: '500' },
+            credentials,
+          );
+          const clients = clientData.data ?? [];
+          this.logger.log(
+            {
+              businessId: biz.id,
+              businessName: biz.name,
+              endpoint: `${biz.id}/client_ad_accounts`,
+              count: clients.length,
+              accounts: clients.map((a) => ({ id: a.id, name: a.name, account_status: a.account_status })),
+            },
+            '[AdAccounts] Business client_ad_accounts response',
+          );
+          businessAccounts.push(...clients);
+        } catch (err) {
+          this.logger.warn(
+            { businessId: biz.id, err: (err as Error).message },
+            '[AdAccounts] client_ad_accounts fetch failed for business',
+          );
+        }
+      }
+    } catch (err) {
+      this.logger.warn(
+        { err: (err as Error).message },
+        '[AdAccounts] me/businesses fetch failed — skipping business-level ad account lookup',
+      );
+    }
+
+    // Merge and deduplicate by account ID
+    const seen = new Set<string>();
+    const merged: MetaAdAccount[] = [];
+    for (const account of [...directAccounts, ...businessAccounts]) {
+      const normalizedId = account.id.replace(/^act_/, '');
+      if (!seen.has(normalizedId)) {
+        seen.add(normalizedId);
+        merged.push(account);
+      }
+    }
+
+    this.logger.log(
+      {
+        directCount: directAccounts.length,
+        businessCount: businessAccounts.length,
+        mergedCount: merged.length,
+        allStatuses: merged.map((a) => ({
+          id: a.id,
+          name: a.name,
+          account_status: a.account_status,
+        })),
+      },
+      '[AdAccounts] Final merged ad accounts before status filter',
     );
-    return data.data ?? [];
+
+    return merged;
+  }
+
+  /**
+   * Raw paginated GET — used by the diagnostic service to call arbitrary
+   * Graph API edges and get back the raw response without any filtering.
+   */
+  async rawGraphGet<T>(
+    accessToken: string,
+    path: string,
+    query: Record<string, string> = {},
+    credentials?: MetaAppCredentials,
+  ): Promise<T> {
+    return this.graphGet<T>(accessToken, path, query, credentials);
   }
 
   async getCampaigns(accessToken: string, adAccountId: string): Promise<MetaCampaign[]> {

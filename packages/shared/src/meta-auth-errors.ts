@@ -39,30 +39,49 @@ export function metaAuthMessageFromGraph(raw: string): MetaAuthUserMessage | nul
       fix: 'Click Continue with Facebook again to refresh your connection.',
     };
   }
-  if (
+
+  // (#100) Missing Permission — token lacks a required OAuth scope
+  // (#200) Permissions error — user has not granted access to a resource
+  const isMissingPermission =
+    lower.includes('(#100)') ||
+    lower.includes('missing permission') ||
     lower.includes('(#200)') ||
     lower.includes('permission(s) must be granted') ||
     lower.includes('requires extended permission') ||
     lower.includes('ads_management') ||
-    lower.includes('ads_read') && lower.includes('permission') ||
+    (lower.includes('ads_read') && lower.includes('permission')) ||
     (lower.includes('permission') &&
-      (lower.includes('denied') || lower.includes('not granted') || lower.includes('required')))
-  ) {
+      (lower.includes('denied') ||
+        lower.includes('not granted') ||
+        lower.includes('required')));
+
+  if (isMissingPermission) {
     return {
       code: META_AUTH_ERROR_CODES.PERMISSION_MISSING,
       title: 'Permission missing',
-      message: 'Your Facebook account has not granted the required permissions for ads and pages.',
-      fix: 'Reconnect Facebook and accept pages_show_list, business_management, and ads_read.',
+      message:
+        'Your Facebook account has not granted the required permissions for ads and pages.',
+      fix: 'Reconnect Facebook and accept all requested permissions: pages_show_list, business_management, ads_read, and ads_management.',
     };
   }
   return null;
 }
 
-/** Scopes needed for ad account / page sync after Facebook Login for Business */
+/**
+ * Scopes required for full ad account / page / campaign sync after Facebook login.
+ *
+ * ads_management — create/read campaigns, ad sets, ads; required by Meta Marketing API
+ *                  endpoints like /{account}/campaigns, /{account}/adsets.
+ *                  Error without it: (#100) Missing Permission.
+ * ads_read       — list ad accounts via /me/adaccounts.
+ * business_management — access Business Managers, owned/client ad accounts.
+ * pages_show_list — list Facebook Pages.
+ */
 export const META_LOGIN_REQUIRED_SCOPES = [
   'pages_show_list',
   'business_management',
   'ads_read',
+  'ads_management',
 ] as const;
 
 export function missingMetaLoginScopes(granted: string[] | undefined): string[] {
@@ -87,8 +106,9 @@ export const META_AUTH_MESSAGES: Record<MetaAuthErrorCode, MetaAuthUserMessage> 
   [META_AUTH_ERROR_CODES.PERMISSION_MISSING]: {
     code: META_AUTH_ERROR_CODES.PERMISSION_MISSING,
     title: 'Permission missing',
-    message: 'Required Facebook permissions were not granted.',
-    fix: 'Reconnect and approve all requested permissions.',
+    message:
+      'Required Facebook permissions were not granted. ads_management, ads_read, business_management, and pages_show_list are all needed.',
+    fix: 'Disconnect Facebook and reconnect, approving all requested permissions. If the app is in Meta development mode, the Facebook user must be added as a tester or developer in Meta App → Roles.',
   },
   [META_AUTH_ERROR_CODES.TOKEN_EXPIRED]: {
     code: META_AUTH_ERROR_CODES.TOKEN_EXPIRED,
