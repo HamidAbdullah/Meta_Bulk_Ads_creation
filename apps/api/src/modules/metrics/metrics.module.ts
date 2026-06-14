@@ -7,5 +7,6 @@ import { MetricsController } from './metrics.controller';
   imports: [MetaModule],
   controllers: [MetricsController],
   providers: [MetricsService],
+  exports: [MetricsService],
 })
 export class MetricsModule {}
