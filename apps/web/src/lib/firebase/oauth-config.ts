@@ -1,38 +1,30 @@
 import type { FacebookAuthProvider } from "firebase/auth";
+import { META_FACEBOOK_POPUP_SCOPES } from '@bulk-ads/shared';
 import { firebaseConfig, isFirebaseConfigured } from "./config";
 
 /**
  * Facebook Login for Business scopes — requested on every login popup.
+ * Canonical popup list lives in @bulk-ads/shared (META_FACEBOOK_POPUP_SCOPES).
  *
- * ads_management is required to:
- *   - create/manage campaigns, ad sets, and ads
- *   - call /{ad-account}/campaigns, /{ad-account}/adsets, etc.
+ * pages_show_list — list Facebook Pages via /me/accounts
+ * pages_read_engagement — Meta dependency for ads_management; Page/IG linkage
+ * business_management — /me/businesses, owned/client ad accounts
+ * ads_read — /me/adaccounts and read-only Marketing API
+ * ads_management — create campaigns, ad sets, ads, creatives
  *
- * ads_read is required to:
- *   - list ad accounts via /me/adaccounts
+ * instagram_basic is validated after login but not requested here (often breaks popup).
  *
- * business_management is required to:
- *   - list Business Managers via /me/businesses
- *   - access owned_ad_accounts and client_ad_accounts
- *
- * pages_show_list is required to:
- *   - list Facebook Pages via /me/accounts
- *
- * Note: these scopes must also be added in your Meta App dashboard under
- * "Facebook Login" → Permissions, and if the app is in development mode
- * only test users/admins/developers of the app can grant them.
+ * Also add these permissions in Meta App Dashboard → Facebook Login, and in
+ * Login for Business config when using NEXT_PUBLIC_FACEBOOK_LOGIN_CONFIG_ID.
  */
-export const FIREBASE_FACEBOOK_OAUTH_SCOPES = [
-  "pages_show_list",
-  "business_management",
-  "ads_read",
-  "ads_management",
-] as const;
+export const FIREBASE_FACEBOOK_OAUTH_SCOPES = [...META_FACEBOOK_POPUP_SCOPES] as const;
 
 export function getFirebaseOAuthRedirectUri(): string {
+  const override = process.env.NEXT_PUBLIC_FIREBASE_AUTH_REDIRECT_URI?.trim();
+  if (override) return override;
+
   const projectId = firebaseConfig.projectId ?? "YOUR_PROJECT_ID";
-  // return `https://${projectId}.firebaseapp.com/__/auth/handler`;
-  return `https://nastily-demeanor-shimmer.ngrok-free.dev/__/auth/handler`;
+  return `https://${projectId}.firebaseapp.com/__/auth/handler`;
 }
 
 export function getFacebookLoginConfigId(): string | undefined {

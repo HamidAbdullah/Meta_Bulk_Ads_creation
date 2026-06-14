@@ -1,10 +1,39 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
+import { metaAuthMessageFromGraph, META_LOGIN_REQUIRED_SCOPES } from '@bulk-ads/shared';
 import { PrismaService } from '../../prisma/prisma.service';
+import { MetaApiService, type MetaInsightsDatePreset } from '../meta/meta-api.service';
+import { MetaService } from '../meta/meta.service';
+import { MetaAppCredentialsService } from '../meta/meta-app-credentials.service';
 import type { AuthUser } from '../../common/decorators/current-user.decorator';
+
+const DEMO_META_ACCOUNT_IDS = new Set(['demo-account', 'mock-ad-account']);
+const ADS_INSIGHTS_SCOPES = ['ads_read', 'ads_management'] as const;
+
+function parseInsightMetric(value?: string): number {
+  if (!value) return 0;
+  const n = parseFloat(value);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function sumInsightRows(rows: { impressions?: string; clicks?: string; spend?: string; reach?: string }[]) {
+  const impressions = rows.reduce((acc, r) => acc + parseInsightMetric(r.impressions), 0);
+  const clicks = rows.reduce((acc, r) => acc + parseInsightMetric(r.clicks), 0);
+  const spend = rows.reduce((acc, r) => acc + parseInsightMetric(r.spend), 0);
+  const reach = rows.reduce((acc, r) => acc + parseInsightMetric(r.reach), 0);
+  const ctr = impressions > 0 ? (clicks / impressions) * 100 : 0;
+  return { impressions, clicks, spend, reach, ctr: Math.round(ctr * 100) / 100 };
+}
 
 @Injectable()
 export class MetricsService {
-  constructor(private prisma: PrismaService) {}
+  private readonly logger = new Logger(MetricsService.name);
+
+  constructor(
+    private prisma: PrismaService,
+    private metaApi: MetaApiService,
+    private metaService: MetaService,
+    private metaAppCredentials: MetaAppCredentialsService,
+  ) {}
 
   async getDashboard(user: AuthUser, metaAccountId?: string) {
     const orgId = user.orgId;
@@ -126,5 +155,174 @@ export class MetricsService {
       charts: { dailyUploads },
       recentActivity: recentJobs,
     };
+  }
+
+  async getAdInsights(
+    user: AuthUser,
+    metaAccountDbId?: string,
+    datePreset: MetaInsightsDatePreset = 'last_7d',
+  ) {
+    const account = await this.resolveMetaAccount(user.orgId, metaAccountDbId);
+    if (!account) {
+      return {
+        available: false as const,
+        reason: 'NO_AD_ACCOUNT' as const,
+        message: 'Select an ad account on Meta Assets to view Ads Insights.',
+      };
+    }
+
+    let accessToken: string;
+    try {
+      accessToken = await this.metaService.getAccessToken(account.id);
+    } catch (err) {
+      return {
+        available: false as const,
+        reason: 'TOKEN_ERROR' as const,
+        message: (err as Error).message,
+      };
+    }
+
+    let credentials;
+    try {
+      credentials = await this.metaAppCredentials.resolveForUser(user.id);
+    } catch (err) {
+      return {
+        available: false as const,
+        reason: 'CONFIG_ERROR' as const,
+        message: (err as Error).message,
+        fix: 'Add META_APP_ID and META_APP_SECRET to .env (same app as Firebase Facebook login).',
+      };
+    }
+
+    try {
+      const granted = await this.metaApi.getGrantedPermissions(accessToken, credentials);
+      const grantedNames = granted.filter((p) => p.status === 'granted').map((p) => p.permission);
+      const hasAdsScope = ADS_INSIGHTS_SCOPES.some((scope) => grantedNames.includes(scope));
+      if (!hasAdsScope) {
+        return {
+          available: false as const,
+          reason: 'PERMISSION_MISSING' as const,
+          message:
+            'Your Facebook token is missing ads_read or ads_management — Meta Ads Insights cannot be loaded.',
+          fix: `Reconnect Facebook on Meta Assets and approve all permissions: ${META_LOGIN_REQUIRED_SCOPES.join(', ')}.`,
+          grantedScopes: grantedNames,
+        };
+      }
+
+      const [dailyRows, campaignRows] = await Promise.all([
+        this.metaApi.getAdAccountInsights(accessToken, account.metaAccountId, {
+          datePreset,
+          timeIncrement: 1,
+          credentials,
+        }),
+        this.metaApi.getAdAccountCampaignInsights(accessToken, account.metaAccountId, {
+          datePreset,
+          limit: 25,
+          credentials,
+        }),
+      ]);
+
+      const summary = sumInsightRows(dailyRows.length ? dailyRows : campaignRows);
+      const daily = dailyRows.map((row) => ({
+        date: row.date_start ?? row.date_stop ?? '',
+        impressions: parseInsightMetric(row.impressions),
+        clicks: parseInsightMetric(row.clicks),
+        spend: parseInsightMetric(row.spend),
+        reach: parseInsightMetric(row.reach),
+      }));
+
+      const campaigns = campaignRows.map((row) => ({
+        campaignId: row.campaign_id ?? '',
+        campaignName: row.campaign_name ?? 'Unknown campaign',
+        impressions: parseInsightMetric(row.impressions),
+        clicks: parseInsightMetric(row.clicks),
+        spend: parseInsightMetric(row.spend),
+        reach: parseInsightMetric(row.reach),
+        ctr: parseInsightMetric(row.ctr),
+      }));
+
+      return {
+        available: true as const,
+        metaAccountId: account.id,
+        metaAccountName: account.accountName,
+        metaAdAccountId: account.metaAccountId,
+        currency: account.currency ?? 'USD',
+        datePreset,
+        summary,
+        daily,
+        campaigns,
+        hasActivity: summary.impressions > 0 || summary.clicks > 0 || summary.spend > 0,
+        source: 'GET /act_{ad-account-id}/insights',
+      };
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : String(err);
+      const friendly = metaAuthMessageFromGraph(raw);
+      this.logger.warn(
+        { orgId: user.orgId, metaAccountId: account.id, err: raw },
+        'Ads Insights fetch failed',
+      );
+      return {
+        available: false as const,
+        reason: 'API_ERROR' as const,
+        message: friendly?.message ?? 'Could not load Meta Ads Insights for this ad account.',
+        fix:
+          friendly?.fix ??
+          'Ensure ads_read or ads_management is granted, then reconnect Facebook with all permissions including pages_read_engagement.',
+        rawError: raw,
+      };
+    }
+  }
+
+  private async resolveMetaAccount(organizationId: string, metaAccountDbId?: string) {
+    const select = {
+      id: true,
+      metaAccountId: true,
+      accountName: true,
+      metaAdAccount: { select: { currency: true } },
+    } as const;
+
+    const mapAccount = (account: {
+      id: string;
+      metaAccountId: string;
+      accountName: string | null;
+      metaAdAccount: { currency: string | null } | null;
+    }) => ({
+      id: account.id,
+      metaAccountId: account.metaAccountId,
+      accountName: account.accountName,
+      currency: account.metaAdAccount?.currency ?? null,
+    });
+
+    if (metaAccountDbId) {
+      const account = await this.prisma.metaAccount.findFirst({
+        where: { id: metaAccountDbId, organizationId, isActive: true },
+        select,
+      });
+      return account && !DEMO_META_ACCOUNT_IDS.has(account.metaAccountId)
+        ? mapAccount(account)
+        : null;
+    }
+
+    const org = await this.prisma.organization.findUnique({
+      where: { id: organizationId },
+      include: {
+        selectedMetaAccount: { include: { metaAdAccount: { select: { currency: true } } } },
+      },
+    });
+    const selected = org?.selectedMetaAccount;
+    if (selected?.isActive && !DEMO_META_ACCOUNT_IDS.has(selected.metaAccountId)) {
+      return mapAccount(selected);
+    }
+
+    const fallback = await this.prisma.metaAccount.findFirst({
+      where: {
+        organizationId,
+        isActive: true,
+        NOT: { metaAccountId: { in: [...DEMO_META_ACCOUNT_IDS] } },
+      },
+      orderBy: { updatedAt: 'desc' },
+      select,
+    });
+    return fallback ? mapAccount(fallback) : null;
   }
 }

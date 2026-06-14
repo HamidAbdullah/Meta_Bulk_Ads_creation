@@ -22,6 +22,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthTokenService } from './auth-token.service';
 import { OrganizationService } from '../organization/organization.service';
 import { FacebookAuthDto } from './dto/facebook-auth.dto';
+import { META_FACEBOOK_POPUP_SCOPES } from '@bulk-ads/shared';
 import { isMockMeta } from '../../config/local.config';
 import type { FacebookOAuthDebugResponse } from './facebook-oauth-debug.types';
 import {
@@ -39,23 +40,8 @@ import {
   logFacebookAuthStep,
 } from './facebook-auth.logging';
 
-/**
- * OAuth scopes requested during Firebase Facebook popup sign-in.
- *
- * ads_management — required for campaign/ad creation and management endpoints.
- * ads_read       — required for /me/adaccounts.
- * business_management — required for /me/businesses, owned/client ad accounts.
- * pages_show_list — required for /me/accounts (Facebook Pages).
- *
- * These must match FIREBASE_FACEBOOK_OAUTH_SCOPES in apps/web/src/lib/firebase/oauth-config.ts.
- * They must also be enabled in Meta App Dashboard → Facebook Login → Permissions.
- */
-const FIREBASE_LOGIN_SCOPES = [
-  'pages_show_list',
-  'business_management',
-  'ads_read',
-  'ads_management',
-] as const;
+/** Must match FIREBASE_FACEBOOK_OAUTH_SCOPES in apps/web/src/lib/firebase/oauth-config.ts */
+const FIREBASE_LOGIN_SCOPES = META_FACEBOOK_POPUP_SCOPES;
 
 export interface FacebookAuthAdAccountSummary {
   id: string;
@@ -336,6 +322,7 @@ export class FacebookAuthService {
           pictureUrl,
           tokenStatus: FacebookTokenStatus.ACTIVE,
           isPrimary: true,
+          scopes: FIREBASE_LOGIN_SCOPES.join(','),
         },
         create: {
           organizationId,

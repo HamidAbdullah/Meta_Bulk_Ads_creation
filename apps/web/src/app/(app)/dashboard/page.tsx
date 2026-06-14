@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   BarChart,
@@ -22,6 +23,11 @@ import {
   Upload,
   Zap,
   Activity,
+  Eye,
+  MousePointerClick,
+  DollarSign,
+  Users,
+  TrendingUp,
 } from 'lucide-react';
 import { useAccountFilter } from '@/hooks/use-account-filter';
 import { queryKeys, withMetaAccountParam } from '@/lib/query-keys';
@@ -67,6 +73,71 @@ type DashboardData = {
   }[];
 };
 
+type AdInsightsDatePreset = 'last_7d' | 'last_14d' | 'last_30d';
+
+type AdInsightsData =
+  | {
+      available: true;
+      metaAccountName: string;
+      datePreset: string;
+      currency: string;
+      hasActivity: boolean;
+      summary: {
+        impressions: number;
+        clicks: number;
+        spend: number;
+        reach: number;
+        ctr: number;
+      };
+      daily: {
+        date: string;
+        impressions: number;
+        clicks: number;
+        spend: number;
+        reach: number;
+      }[];
+      campaigns: {
+        campaignId: string;
+        campaignName: string;
+        impressions: number;
+        clicks: number;
+        spend: number;
+        reach: number;
+        ctr: number;
+      }[];
+    }
+  | {
+      available: false;
+      reason: string;
+      message: string;
+      fix?: string;
+    };
+
+const DATE_PRESETS: { value: AdInsightsDatePreset; label: string }[] = [
+  { value: 'last_7d', label: 'Last 7 days' },
+  { value: 'last_14d', label: 'Last 14 days' },
+  { value: 'last_30d', label: 'Last 30 days' },
+];
+
+function formatCompact(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return String(Math.round(n));
+}
+
+function formatSpend(n: number, currency = 'USD'): string {
+  try {
+    return new Intl.NumberFormat(undefined, {
+      style: 'currency',
+      currency,
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(n);
+  } catch {
+    return `${currency} ${n.toFixed(2)}`;
+  }
+}
+
 function statusVariant(status: string): 'success' | 'warning' | 'destructive' | 'secondary' {
   if (status === 'COMPLETED') return 'success';
   if (status === 'PROCESSING' || status === 'QUEUED') return 'warning';
@@ -77,12 +148,29 @@ function statusVariant(status: string): 'success' | 'warning' | 'destructive' | 
 export default function DashboardPage() {
   const token = useAuthStore((s) => s.accessToken);
   const { filterAccountId, filterLabel } = useAccountFilter();
+  const [datePreset, setDatePreset] = useState<AdInsightsDatePreset>('last_7d');
+
   const { data, isLoading, isFetching } = useQuery({
     queryKey: queryKeys.dashboard(filterAccountId),
     queryFn: () =>
       api.get<DashboardData>(withMetaAccountParam('/metrics/dashboard', filterAccountId), token),
     enabled: Boolean(token),
     staleTime: 30_000,
+  });
+
+  const {
+    data: insights,
+    isLoading: insightsLoading,
+    isFetching: insightsFetching,
+  } = useQuery({
+    queryKey: queryKeys.adInsights(filterAccountId, datePreset),
+    queryFn: () =>
+      api.get<AdInsightsData>(
+        withMetaAccountParam('/metrics/ad-insights', filterAccountId, { datePreset }),
+        token,
+      ),
+    enabled: Boolean(token) && Boolean(data?.metaConnected),
+    staleTime: 60_000,
   });
 
   const stats = [
@@ -174,6 +262,229 @@ export default function DashboardPage() {
               );
             })}
       </div>
+
+      {data?.metaConnected && (
+        <div className="space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <h2 className="text-xl font-semibold tracking-tight">Meta ad performance</h2>
+              <p className="text-sm text-muted-foreground mt-0.5">
+                {insights?.available
+                  ? `${insights.metaAccountName} · ${DATE_PRESETS.find((p) => p.value === datePreset)?.label ?? datePreset}`
+                  : filterAccountId
+                    ? filterLabel
+                    : 'Selected ad account'}
+                {insightsFetching && !insightsLoading ? ' · Updating…' : ''}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {DATE_PRESETS.map((preset) => (
+                <Button
+                  key={preset.value}
+                  size="sm"
+                  variant={datePreset === preset.value ? 'default' : 'outline'}
+                  className={datePreset === preset.value ? 'bg-[#1877F2] hover:bg-[#166fe0]' : ''}
+                  onClick={() => setDatePreset(preset.value)}
+                >
+                  {preset.label}
+                </Button>
+              ))}
+            </div>
+          </div>
+
+          {insightsLoading ? (
+            <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+              {Array.from({ length: 5 }).map((_, i) => (
+                <Card key={i}>
+                  <CardHeader className="pb-2">
+                    <Skeleton className="h-4 w-20" />
+                  </CardHeader>
+                  <CardContent>
+                    <Skeleton className="h-8 w-16" />
+                  </CardContent>
+                </Card>
+              ))}
+            </div>
+          ) : insights && !insights.available ? (
+            <Alert variant="warning">
+              <TrendingUp className="h-4 w-4" />
+              <AlertTitle>Ads Insights unavailable</AlertTitle>
+              <AlertDescription className="space-y-2 mt-1">
+                <p>{insights.message}</p>
+                {insights.fix ? <p className="text-sm">{insights.fix}</p> : null}
+                <Button asChild size="sm" variant="outline">
+                  <Link href="/meta-assets">Reconnect Meta</Link>
+                </Button>
+              </AlertDescription>
+            </Alert>
+          ) : insights?.available ? (
+            <>
+              {!filterAccountId && (
+                <Alert>
+                  <TrendingUp className="h-4 w-4" />
+                  <AlertTitle>Select an ad account</AlertTitle>
+                  <AlertDescription>
+                    Use the ad account filter in the header to pick a specific account (e.g. La mode
+                    Atelier) for accurate Meta performance data.
+                  </AlertDescription>
+                </Alert>
+              )}
+
+              {!insights.hasActivity && (
+                <Alert>
+                  <TrendingUp className="h-4 w-4" />
+                  <AlertTitle>No ad activity in this period</AlertTitle>
+                  <AlertDescription>
+                    Meta returned live data for {insights.metaAccountName}, but there were no
+                    impressions or spend in the selected date range. Try Last 30 days or confirm
+                    campaigns are running in Ads Manager.
+                  </AlertDescription>
+                </Alert>
+              )}
+
+              <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+                {[
+                  {
+                    label: 'Impressions',
+                    value: formatCompact(insights.summary.impressions),
+                    icon: Eye,
+                  },
+                  {
+                    label: 'Clicks',
+                    value: formatCompact(insights.summary.clicks),
+                    icon: MousePointerClick,
+                  },
+                  {
+                    label: 'Spend',
+                    value: formatSpend(insights.summary.spend, insights.currency),
+                    icon: DollarSign,
+                  },
+                  {
+                    label: 'Reach',
+                    value: formatCompact(insights.summary.reach),
+                    icon: Users,
+                  },
+                  {
+                    label: 'CTR',
+                    value: `${insights.summary.ctr.toFixed(2)}%`,
+                    icon: TrendingUp,
+                  },
+                ].map((s) => {
+                  const Icon = s.icon;
+                  return (
+                    <Card key={s.label} className="border-border/60 shadow-sm">
+                      <CardHeader className="pb-2 flex flex-row items-center justify-between space-y-0">
+                        <CardTitle className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+                          {s.label}
+                        </CardTitle>
+                        <Icon className="h-4 w-4 text-muted-foreground/60" />
+                      </CardHeader>
+                      <CardContent>
+                        <p className="text-2xl font-bold tabular-nums">{s.value}</p>
+                      </CardContent>
+                    </Card>
+                  );
+                })}
+              </div>
+
+              <div className="grid lg:grid-cols-2 gap-6">
+                <Card className="border-border/60 shadow-sm">
+                  <CardHeader>
+                    <CardTitle>Daily spend</CardTitle>
+                    <CardDescription>From Meta Ads Insights API</CardDescription>
+                  </CardHeader>
+                  <CardContent className="h-72">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart data={insights.daily}>
+                        <CartesianGrid strokeDasharray="3 3" className="stroke-muted" />
+                        <XAxis dataKey="date" tick={{ fontSize: 10 }} />
+                        <YAxis tickFormatter={(v) => formatSpend(v, insights.currency)} />
+                        <Tooltip formatter={(v: number) => formatSpend(v, insights.currency)} />
+                        <Line
+                          type="monotone"
+                          dataKey="spend"
+                          stroke="#1877F2"
+                          strokeWidth={2}
+                          dot={false}
+                          name="Spend"
+                        />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </CardContent>
+                </Card>
+
+                <Card className="border-border/60 shadow-sm">
+                  <CardHeader>
+                    <CardTitle>Daily impressions</CardTitle>
+                    <CardDescription>From Meta Ads Insights API</CardDescription>
+                  </CardHeader>
+                  <CardContent className="h-72">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart data={insights.daily}>
+                        <CartesianGrid strokeDasharray="3 3" className="stroke-muted" />
+                        <XAxis dataKey="date" tick={{ fontSize: 10 }} />
+                        <YAxis tickFormatter={formatCompact} />
+                        <Tooltip />
+                        <Line
+                          type="monotone"
+                          dataKey="impressions"
+                          stroke="#10b981"
+                          strokeWidth={2}
+                          dot={false}
+                          name="Impressions"
+                        />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </CardContent>
+                </Card>
+              </div>
+
+              {insights.campaigns.length > 0 && (
+                <Card className="border-border/60 shadow-sm">
+                  <CardHeader>
+                    <CardTitle>Campaign performance</CardTitle>
+                    <CardDescription>Top campaigns for the selected period</CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-sm">
+                        <thead>
+                          <tr className="border-b text-left text-muted-foreground">
+                            <th className="pb-3 font-medium">Campaign</th>
+                            <th className="pb-3 font-medium text-right">Impressions</th>
+                            <th className="pb-3 font-medium text-right">Clicks</th>
+                            <th className="pb-3 font-medium text-right">Spend</th>
+                            <th className="pb-3 font-medium text-right">CTR</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {insights.campaigns.map((c) => (
+                            <tr key={c.campaignId || c.campaignName} className="border-b border-border/40 last:border-0">
+                              <td className="py-3 font-medium">{c.campaignName}</td>
+                              <td className="py-3 text-right tabular-nums text-muted-foreground">
+                                {formatCompact(c.impressions)}
+                              </td>
+                              <td className="py-3 text-right tabular-nums text-muted-foreground">
+                                {formatCompact(c.clicks)}
+                              </td>
+                              <td className="py-3 text-right tabular-nums text-muted-foreground">
+                                {formatSpend(c.spend, insights.currency)}
+                              </td>
+                              <td className="py-3 text-right tabular-nums text-muted-foreground">
+                                {c.ctr.toFixed(2)}%
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </CardContent>
+                </Card>
+              )}
+            </>
+          ) : null}
+        </div>
+      )}
 
       <div className="grid lg:grid-cols-3 gap-6">
         <Card className="lg:col-span-2 border-border/60 shadow-sm">

@@ -124,16 +124,13 @@ export const ROLE_PERMISSIONS: Record<string, string[]> = {
   [ROLES.VIEWER]: ORG_ROLE_PERMISSIONS[ORG_ROLES.VIEWER],
 };
 
+import { META_FACEBOOK_POPUP_SCOPES } from './meta-auth-errors';
+
 /**
- * Marketing API scopes for future use (server-side or post-login re-auth).
- * Do NOT pass these to Firebase FacebookAuthProvider.addScope() until Meta App Review approves them.
- * Firebase login uses default scopes only (see apps/web/src/lib/firebase/facebook-auth.ts).
+ * Full OAuth scope string for server-side OAuth URL builders and debug endpoints.
+ * Includes public_profile plus marketing scopes requested at Firebase login popup.
  */
 export const META_FACEBOOK_LOGIN_SCOPES = [
   'public_profile',
-  'ads_management',
-  'ads_read',
-  'business_management',
-  'pages_show_list',
-  'pages_read_engagement',
+  ...META_FACEBOOK_POPUP_SCOPES,
 ] as const;

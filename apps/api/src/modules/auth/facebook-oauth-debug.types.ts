@@ -7,7 +7,7 @@ export interface FacebookOAuthDebugResponse {
   callbackUrl: string;
   /** Scopes sent during Firebase Facebook popup (login) */
   requestedScopes: string[];
-  /** Marketing API scopes for future use — not sent during Firebase login */
+  /** Full scope set including public_profile (deprecated server OAuth / debug) */
   futureMarketingScopes: string[];
   authorizedDomains: string[];
   metaAppDomainsRequired: string[];

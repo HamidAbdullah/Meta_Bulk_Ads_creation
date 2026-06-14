@@ -9,6 +9,16 @@ const APP_DOMAIN_PATTERN = /domain.*isn.?t included|app domains/i;
 const INSECURE_CONNECTION_PATTERN = /secure connection|isn.?t using a secure/i;
 const INSECURE_LOGIN_BLOCKED_PATTERN = /Insecure\+login\+blocked|insecure page|error_code=1349187/i;
 const APP_NOT_AVAILABLE_PATTERN = /isn.?t available|supported permission/i;
+const INVALID_OAUTH_TOKEN_PATTERN =
+  /invalid oauth access token|error validating application|invalid access_token|malformed or has expired/i;
+
+function firebaseCredentialHint(): string {
+  return (
+    'Check Firebase Console → Authentication → Facebook: App ID and App Secret must exactly match Meta → Settings → Basic. ' +
+    'In Meta → Facebook Login → Settings, add your ngrok domain and Firebase handler URL. ' +
+    'If using business permissions, add pages_read_engagement and ads_management to your Meta app and (recommended) create a Login for Business configuration.'
+  );
+}
 
 function unauthorizedDomainHint(): string {
   if (typeof window === 'undefined') {
@@ -26,7 +36,14 @@ export function parseFacebookAuthError(error: unknown): string {
   const { code, message: rawMessage } = normalizeAuthError(error);
 
   if (detectInvalidScope(error)) {
-    return 'Facebook Login permissions are incorrectly configured. Please contact support.';
+    const scopes = rawMessage.match(/invalid scopes?:?\s*([^.]*)/i)?.[1]?.trim();
+    return scopes
+      ? `Facebook rejected permission(s): ${scopes}. Add them to your Meta app under Facebook Login, or set NEXT_PUBLIC_FACEBOOK_LOGIN_CONFIG_ID for Login for Business.`
+      : 'Facebook Login permissions are incorrectly configured. Add pages_read_engagement and ads_management to your Meta app.';
+  }
+
+  if (INVALID_OAUTH_TOKEN_PATTERN.test(rawMessage)) {
+    return `Facebook rejected the login token. ${firebaseCredentialHint()}`;
   }
 
   if (REDIRECT_URI_PATTERN.test(rawMessage)) {
@@ -40,7 +57,7 @@ export function parseFacebookAuthError(error: unknown): string {
   if (APP_NOT_AVAILABLE_PATTERN.test(rawMessage)) {
     return (
       'Facebook Login for Business requires business permissions. In Meta: Facebook Login for Business → ' +
-      'Configurations → create a config with pages_show_list + ads_read, then set NEXT_PUBLIC_FACEBOOK_LOGIN_CONFIG_ID in .env. ' +
+      'Configurations → create a config with pages_show_list, pages_read_engagement, ads_read, ads_management, and business_management, then set NEXT_PUBLIC_FACEBOOK_LOGIN_CONFIG_ID in .env. ' +
       'Or use Connect with access token on Meta connection (no popup).'
     );
   }
@@ -69,7 +86,7 @@ export function parseFacebookAuthError(error: unknown): string {
       return 'Facebook sign-in is not enabled. Enable the Facebook provider in Firebase Console.';
     case 'auth/invalid-credential':
     case 'auth/user-disabled':
-      return 'Invalid Facebook credentials. Try again or reconnect in Meta settings.';
+      return `Invalid Facebook credentials. ${firebaseCredentialHint()}`;
     case 'auth/network-request-failed':
       return 'Network error during Facebook sign-in. Check your connection and retry.';
     default:

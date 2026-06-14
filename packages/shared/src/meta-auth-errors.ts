@@ -40,6 +40,17 @@ export function metaAuthMessageFromGraph(raw: string): MetaAuthUserMessage | nul
     };
   }
 
+  if (lower.includes('cannot call api for app')) {
+    return {
+      code: META_AUTH_ERROR_CODES.APP_CREDENTIALS_MISMATCH,
+      title: 'Meta app mismatch',
+      message:
+        'Your Facebook login app does not match the Meta App ID configured on the server.',
+      fix:
+        'Set META_APP_ID and META_APP_SECRET in .env to the same Meta app used in Firebase Authentication → Facebook, then reconnect Facebook.',
+    };
+  }
+
   // (#100) Missing Permission — token lacks a required OAuth scope
   // (#200) Permissions error — user has not granted access to a resource
   const isMissingPermission =
@@ -61,32 +72,53 @@ export function metaAuthMessageFromGraph(raw: string): MetaAuthUserMessage | nul
       title: 'Permission missing',
       message:
         'Your Facebook account has not granted the required permissions for ads and pages.',
-      fix: 'Reconnect Facebook and accept all requested permissions: pages_show_list, business_management, ads_read, and ads_management.',
+      fix: `Reconnect Facebook and accept all requested permissions: ${META_LOGIN_REQUIRED_SCOPES.join(', ')}.`,
     };
   }
   return null;
 }
 
 /**
- * Scopes required for full ad account / page / campaign sync after Facebook login.
+ * Scopes requested in the Facebook Login popup (Firebase addScope / Login for Business config).
+ * Keep this list aligned with permissions enabled on your Meta app.
  *
- * ads_management — create/read campaigns, ad sets, ads; required by Meta Marketing API
- *                  endpoints like /{account}/campaigns, /{account}/adsets.
- *                  Error without it: (#100) Missing Permission.
- * ads_read       — list ad accounts via /me/adaccounts.
- * business_management — access Business Managers, owned/client ad accounts.
- * pages_show_list — list Facebook Pages.
+ * instagram_basic is validated after login but not requested in the popup — it often breaks
+ * Firebase sign-in unless Instagram is fully configured on the Meta app.
  */
-export const META_LOGIN_REQUIRED_SCOPES = [
+export const META_FACEBOOK_POPUP_SCOPES = [
   'pages_show_list',
+  'pages_read_engagement',
   'business_management',
   'ads_read',
   'ads_management',
 ] as const;
 
+/** Requested after login; sync warns if missing but login is not blocked */
+export const META_LOGIN_OPTIONAL_SCOPES = ['instagram_basic'] as const;
+
+/**
+ * Full scope set validated after login and shown in Meta App Review.
+ *
+ * pages_show_list — list Facebook Pages via /me/accounts.
+ * pages_read_engagement — Meta dependency for ads_management; Page node reads (IG linkage).
+ * business_management — Business Managers, owned/client ad accounts.
+ * ads_read — list ad accounts, read creatives/pixels.
+ * ads_management — create campaigns, ad sets, ads, and creatives.
+ * instagram_basic — linked Instagram Business account id/username from Page (optional at login).
+ */
+export const META_LOGIN_REQUIRED_SCOPES = [
+  ...META_FACEBOOK_POPUP_SCOPES,
+  ...META_LOGIN_OPTIONAL_SCOPES,
+] as const;
+
 export function missingMetaLoginScopes(granted: string[] | undefined): string[] {
-  if (!granted?.length) return [...META_LOGIN_REQUIRED_SCOPES];
-  return META_LOGIN_REQUIRED_SCOPES.filter((s) => !granted.includes(s));
+  if (!granted?.length) return [...META_FACEBOOK_POPUP_SCOPES];
+  return META_FACEBOOK_POPUP_SCOPES.filter((s) => !granted.includes(s));
+}
+
+export function missingOptionalMetaLoginScopes(granted: string[] | undefined): string[] {
+  if (!granted?.length) return [...META_LOGIN_OPTIONAL_SCOPES];
+  return META_LOGIN_OPTIONAL_SCOPES.filter((s) => !granted.includes(s));
 }
 
 export const META_AUTH_MESSAGES: Record<MetaAuthErrorCode, MetaAuthUserMessage> = {
@@ -107,7 +139,7 @@ export const META_AUTH_MESSAGES: Record<MetaAuthErrorCode, MetaAuthUserMessage> 
     code: META_AUTH_ERROR_CODES.PERMISSION_MISSING,
     title: 'Permission missing',
     message:
-      'Required Facebook permissions were not granted. ads_management, ads_read, business_management, and pages_show_list are all needed.',
+      `Required Facebook permissions were not granted. ${META_LOGIN_REQUIRED_SCOPES.join(', ')} are all needed.`,
     fix: 'Disconnect Facebook and reconnect, approving all requested permissions. If the app is in Meta development mode, the Facebook user must be added as a tester or developer in Meta App → Roles.',
   },
   [META_AUTH_ERROR_CODES.TOKEN_EXPIRED]: {

@@ -20,4 +20,19 @@ export class MetricsController {
   ) {
     return this.metricsService.getDashboard(user, metaAccountId);
   }
+
+  @Get('ad-insights')
+  @RequirePermissions(PERMISSIONS.METRICS_READ)
+  @ApiOperation({
+    summary: 'Meta Ads Insights (impressions, clicks, spend, reach)',
+    description:
+      'Calls GET /act_{ad-account-id}/insights via Marketing API. Requires ads_read or ads_management on the user token.',
+  })
+  adInsights(
+    @CurrentUser() user: AuthUser,
+    @Query('metaAccountId') metaAccountId?: string,
+    @Query('datePreset') datePreset?: 'last_7d' | 'last_14d' | 'last_30d',
+  ) {
+    return this.metricsService.getAdInsights(user, metaAccountId, datePreset ?? 'last_7d');
+  }
 }

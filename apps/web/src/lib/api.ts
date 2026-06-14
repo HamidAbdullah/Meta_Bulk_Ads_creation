@@ -111,6 +111,15 @@ async function request<T>(
       message =
         'API returned 502. Ensure pnpm dev is running (API on port 4000), ngrok points to port 3000, and .env FRONTEND_URL matches your current ngrok URL.';
     }
+    if (
+      res.status >= 500 &&
+      (message === 'Internal Server Error' ||
+        message === 'Bad Gateway' ||
+        message === 'Request failed')
+    ) {
+      message =
+        'API server is not responding on port 4000. Stop dev servers, then run: pnpm dev:all (the API auto-frees port 4000 on start).';
+    }
     throw new ApiError(res.status, message);
   }
   if (res.status === 204) return undefined as T;

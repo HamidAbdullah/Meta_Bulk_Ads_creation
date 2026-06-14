@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { META_LOGIN_REQUIRED_SCOPES } from '@bulk-ads/shared';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MetaApiService } from './meta-api.service';
 import { MetaAppCredentialsService } from './meta-app-credentials.service';
@@ -110,7 +111,7 @@ interface RawAdAccountApiRow {
   timezone_name?: string;
 }
 
-const REQUIRED_SCOPES = ['pages_show_list', 'business_management', 'ads_read', 'ads_management'] as const;
+const REQUIRED_SCOPES = META_LOGIN_REQUIRED_SCOPES;
 const EXCLUDED_STATUSES = new Set([100, 101]); // PENDING_CLOSURE, CLOSED
 
 // ─── Service ─────────────────────────────────────────────────────────────────

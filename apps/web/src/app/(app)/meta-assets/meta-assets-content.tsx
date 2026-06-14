@@ -17,6 +17,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { api } from '@/lib/api';
+import { META_LOGIN_REQUIRED_SCOPES } from '@bulk-ads/shared';
 import { useAuthStore } from '@/stores/auth-store';
 import { toast } from '@/components/ui/sonner';
 import { Button } from '@/components/ui/button';
@@ -89,7 +90,7 @@ interface DiagnosticReport {
   };
 }
 
-const REQUIRED_SCOPES = ['pages_show_list', 'business_management', 'ads_read', 'ads_management'];
+const REQUIRED_SCOPES: string[] = [...META_LOGIN_REQUIRED_SCOPES];
 
 // ─── Scope badge ──────────────────────────────────────────────────────────────
 function ScopeBadge({ scope, granted }: { scope: string; granted: boolean }) {

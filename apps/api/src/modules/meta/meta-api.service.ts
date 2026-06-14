@@ -50,6 +50,29 @@ export interface MetaAppCredentials {
   appSecret: string;
 }
 
+export interface MetaInsightsRow {
+  date_start?: string;
+  date_stop?: string;
+  campaign_id?: string;
+  campaign_name?: string;
+  impressions?: string;
+  clicks?: string;
+  spend?: string;
+  reach?: string;
+  cpc?: string;
+  cpm?: string;
+  ctr?: string;
+}
+
+export type MetaInsightsDatePreset =
+  | 'today'
+  | 'yesterday'
+  | 'last_7d'
+  | 'last_14d'
+  | 'last_30d'
+  | 'this_month'
+  | 'last_month';
+
 @Injectable()
 export class MetaApiService {
   private readonly logger = new Logger(MetaApiService.name);
@@ -77,9 +100,11 @@ export class MetaApiService {
     if (isMockMeta()) {
       return [
         { permission: 'pages_show_list', status: 'granted' },
+        { permission: 'pages_read_engagement', status: 'granted' },
         { permission: 'business_management', status: 'granted' },
         { permission: 'ads_read', status: 'granted' },
         { permission: 'ads_management', status: 'granted' },
+        { permission: 'instagram_basic', status: 'granted' },
         { permission: 'public_profile', status: 'granted' },
       ];
     }
@@ -414,6 +439,130 @@ export class MetaApiService {
     credentials?: MetaAppCredentials,
   ): Promise<T> {
     return this.graphGet<T>(accessToken, path, query, credentials);
+  }
+
+  /**
+   * Ads Insights API — account-level performance (requires ads_read or ads_management).
+   * @see GET /act_{ad-account-id}/insights
+   */
+  async getAdAccountInsights(
+    accessToken: string,
+    adAccountId: string,
+    options: {
+      datePreset?: MetaInsightsDatePreset;
+      timeIncrement?: number;
+      credentials?: MetaAppCredentials;
+    } = {},
+  ): Promise<MetaInsightsRow[]> {
+    const datePreset = options.datePreset ?? 'last_7d';
+    if (isMockMeta()) {
+      return this.mockInsightsSeries(datePreset, options.timeIncrement ?? 1);
+    }
+    const accountId = adAccountId.startsWith('act_') ? adAccountId : `act_${adAccountId}`;
+    const query: Record<string, string> = {
+      fields: 'impressions,clicks,spend,reach,cpc,cpm,ctr,date_start,date_stop',
+      date_preset: datePreset,
+      limit: '500',
+    };
+    if (options.timeIncrement != null) {
+      query.time_increment = String(options.timeIncrement);
+    }
+    const data = await this.graphGet<{ data: MetaInsightsRow[] }>(
+      accessToken,
+      `${accountId}/insights`,
+      query,
+      options.credentials,
+    );
+    return data.data ?? [];
+  }
+
+  /**
+   * Campaign-level insights for the ad account (requires ads_read or ads_management).
+   */
+  async getAdAccountCampaignInsights(
+    accessToken: string,
+    adAccountId: string,
+    options: {
+      datePreset?: MetaInsightsDatePreset;
+      limit?: number;
+      credentials?: MetaAppCredentials;
+    } = {},
+  ): Promise<MetaInsightsRow[]> {
+    const datePreset = options.datePreset ?? 'last_7d';
+    if (isMockMeta()) {
+      return [
+        {
+          campaign_id: 'mock-campaign-1',
+          campaign_name: 'Demo Campaign',
+          impressions: '12450',
+          clicks: '380',
+          spend: '156.42',
+          reach: '9800',
+          ctr: '3.05',
+        },
+        {
+          campaign_id: 'mock-campaign-2',
+          campaign_name: 'Retargeting',
+          impressions: '8200',
+          clicks: '210',
+          spend: '98.10',
+          reach: '6100',
+          ctr: '2.56',
+        },
+      ];
+    }
+    const accountId = adAccountId.startsWith('act_') ? adAccountId : `act_${adAccountId}`;
+    const data = await this.graphGet<{ data: MetaInsightsRow[] }>(
+      accessToken,
+      `${accountId}/insights`,
+      {
+        fields: 'campaign_id,campaign_name,impressions,clicks,spend,reach,ctr',
+        level: 'campaign',
+        date_preset: datePreset,
+        limit: String(options.limit ?? 25),
+      },
+      options.credentials,
+    );
+    return data.data ?? [];
+  }
+
+  private mockInsightsSeries(datePreset: MetaInsightsDatePreset, timeIncrement: number): MetaInsightsRow[] {
+    const days =
+      datePreset === 'last_30d' || datePreset === 'last_month'
+        ? 30
+        : datePreset === 'last_14d'
+          ? 14
+          : datePreset === 'today' || datePreset === 'yesterday'
+            ? 1
+            : 7;
+    if (timeIncrement <= 0) {
+      return [
+        {
+          impressions: String(days * 1800),
+          clicks: String(days * 52),
+          spend: String((days * 18.5).toFixed(2)),
+          reach: String(days * 1400),
+          ctr: '2.89',
+        },
+      ];
+    }
+    const rows: MetaInsightsRow[] = [];
+    const now = new Date();
+    for (let i = days - 1; i >= 0; i -= 1) {
+      const d = new Date(now);
+      d.setDate(d.getDate() - i);
+      const key = d.toISOString().split('T')[0];
+      rows.push({
+        date_start: key,
+        date_stop: key,
+        impressions: String(1500 + i * 40),
+        clicks: String(40 + (i % 5) * 3),
+        spend: String((15 + i * 0.8).toFixed(2)),
+        reach: String(1200 + i * 30),
+        ctr: '2.75',
+      });
+    }
+    return rows;
   }
 
   async getCampaigns(accessToken: string, adAccountId: string): Promise<MetaCampaign[]> {

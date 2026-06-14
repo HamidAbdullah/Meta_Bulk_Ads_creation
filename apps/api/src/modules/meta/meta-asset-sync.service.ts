@@ -2,6 +2,9 @@ import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import {
   META_AUTH_ERROR_CODES,
   META_AUTH_MESSAGES,
+  META_FACEBOOK_POPUP_SCOPES,
+  META_LOGIN_OPTIONAL_SCOPES,
+  META_LOGIN_REQUIRED_SCOPES,
   metaAuthMessageFromGraph,
 } from '@bulk-ads/shared';
 import { FacebookTokenStatus } from '@prisma/client';
@@ -399,7 +402,7 @@ export class MetaAssetSyncService implements OnModuleInit {
 
     const remote = await this.metaApi.getAdAccounts(accessToken, creds);
 
-    const REQUIRED_SCOPES_FOR_ADS = ['pages_show_list', 'business_management', 'ads_read', 'ads_management'];
+    const REQUIRED_SCOPES_FOR_ADS: string[] = [...META_FACEBOOK_POPUP_SCOPES];
 
     // ── Permission audit: GET /me/permissions (authoritative) ─────────────────
     // This is the FIRST thing to check — it tells us exactly what the user granted.
@@ -423,6 +426,8 @@ export class MetaAssetSyncService implements OnModuleInit {
           hasAdsRead: granted.includes('ads_read'),
           hasBusinessManagement: granted.includes('business_management'),
           hasPagesShowList: granted.includes('pages_show_list'),
+          hasPagesReadEngagement: granted.includes('pages_read_engagement'),
+          hasInstagramBasic: granted.includes('instagram_basic'),
           verdict: missing.length === 0 ? 'ALL_REQUIRED_SCOPES_GRANTED' : `MISSING_SCOPES: [${missing.join(', ')}]`,
         },
         '[AdAccountSync] ── PERMISSION AUDIT (GET /me/permissions) ──',
@@ -441,6 +446,19 @@ export class MetaAssetSyncService implements OnModuleInit {
             fix: 'User must disconnect and reconnect Facebook, granting all requested permissions. If Meta app is in development mode, the Facebook user must be added as a Tester or Developer in Meta App Dashboard → Roles.',
           },
           `[AdAccountSync] ⚠️ MISSING REQUIRED PERMISSIONS: ${missing.join(', ')}`,
+        );
+      }
+
+      const missingOptional = META_LOGIN_OPTIONAL_SCOPES.filter((s) => !granted.includes(s));
+      if (missingOptional.length > 0) {
+        this.logger.warn(
+          {
+            facebookUserId,
+            organizationId,
+            missingOptionalScopes: missingOptional,
+            fix: 'Instagram-linked ads may be limited. Optional instagram_basic was not granted at login.',
+          },
+          `[AdAccountSync] Optional scopes not granted: ${missingOptional.join(', ')}`,
         );
       }
     } catch (err) {
