@@ -57,15 +57,21 @@ function LoginFormInner() {
 
   useEffect(() => {
     const { protocol, hostname } = window.location;
+    const secureAppUrl = process.env.NEXT_PUBLIC_FRONTEND_URL;
+    const secureHost = secureAppUrl?.replace(/^https?:\/\//, '').replace(/\/$/, '');
+
     if (hostname === 'localhost' || hostname === '127.0.0.1') {
-      const ngrok = process.env.NEXT_PUBLIC_FRONTEND_URL?.replace(/^https?:\/\//, '');
       setFacebookUrlHint(
-        ngrok
-          ? `Facebook login requires HTTPS. Open https://${ngrok}/login instead of localhost.`
+        secureHost
+          ? `Facebook login requires HTTPS. Open https://${secureHost}/login instead of localhost.`
           : 'Facebook login requires HTTPS. Use your ngrok URL, not localhost.',
       );
     } else if (protocol !== 'https:') {
-      setFacebookUrlHint('Facebook login requires HTTPS. Open your ngrok URL and click Visit Site.');
+      setFacebookUrlHint(
+        secureAppUrl?.startsWith('https://')
+          ? `Facebook login requires HTTPS. Open ${secureAppUrl}/login (not this HTTP page), then try again.`
+          : 'Facebook login requires HTTPS. Open your ngrok URL and click Visit Site.',
+      );
     }
   }, []);
 
