@@ -1,0 +1,143 @@
+export type DatePreset = 'last_7d' | 'last_14d' | 'last_30d';
+
+export const DATE_PRESETS: { value: DatePreset; label: string }[] = [
+  { value: 'last_7d', label: '7 days' },
+  { value: 'last_14d', label: '14 days' },
+  { value: 'last_30d', label: '30 days' },
+];
+
+export type AiInsightImpact = 'high' | 'medium' | 'warning' | 'info';
+
+export type AiInsightItem = {
+  id: string;
+  impact: AiInsightImpact;
+  title: string;
+  body: string;
+  action?: string;
+  metric?: string;
+};
+
+export type BriefingResponse =
+  | {
+      available: true;
+      metaAccountName: string;
+      datePreset: string;
+      currency: string;
+      provider: string;
+      items: AiInsightItem[];
+      generatedAt: string;
+    }
+  | {
+      available: false;
+      reason: string;
+      message: string;
+      fix?: string;
+      provider: string;
+      items: AiInsightItem[];
+    };
+
+export type GrowthHubResponse =
+  | {
+      available: true;
+      metaAccountName: string;
+      datePreset: string;
+      currency: string;
+      metrics: {
+        spend: number;
+        revenue: number;
+        roas: number;
+        mer: number;
+        purchases: number;
+        cpp: number;
+        aov: number;
+        impressions: number;
+        clicks: number;
+        ctr: number;
+        cpc: number;
+        cpm: number;
+        reach: number;
+        frequency: number;
+      };
+      daily: Array<{ date: string; spend: number; impressions: number; clicks: number }>;
+      campaigns: Array<{
+        campaignId: string;
+        campaignName: string;
+        spend: number;
+        ctr: number;
+        clicks: number;
+        impressions: number;
+      }>;
+      analysis: {
+        whatHappened: string;
+        whyHappened: string;
+        recommendedActions: string[];
+        provider: string;
+      };
+      conversionDataAvailable: boolean;
+      conversionNote?: string;
+    }
+  | { available: false; reason: string; message: string; fix?: string };
+
+export type AudienceResponse =
+  | {
+      available: true;
+      metaAccountName: string;
+      datePreset: string;
+      funnel: Array<{ stage: string; count: number; available: boolean; note?: string }>;
+      categories: Array<{ name: string; description: string; size: number; requiresPixel?: boolean }>;
+      agingWindows: Array<{ days: number; label: string; warmAudience: number; hotAudience: number }>;
+      aiInsights: AiInsightItem[];
+      provider: string;
+    }
+  | { available: false; reason: string; message: string; fix?: string };
+
+export type CreativeIntelligenceResponse =
+  | {
+      available: true;
+      metaAccountName: string;
+      datePreset: string;
+      currency: string;
+      creatives: Array<{
+        id: string;
+        name: string;
+        spend: number;
+        ctr: number;
+        cpc: number;
+        cpm: number;
+        revenue: number;
+        purchases: number;
+        roas: number;
+        frequency: number;
+        impressions: number;
+        clicks: number;
+        category: string;
+        signals: string[];
+      }>;
+      grouped: Record<string, unknown[]>;
+      leaderboard: {
+        topRevenueDriver: { name: string; spend: number } | null;
+        topScalingCreative: { name: string; ctr: number } | null;
+        mostFatigued: { name: string; ctr: number } | null;
+      };
+      note?: string;
+    }
+  | { available: false; reason: string; message: string; fix?: string };
+
+export function formatCompact(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return String(Math.round(n));
+}
+
+export function formatSpend(n: number, currency = 'USD'): string {
+  try {
+    return new Intl.NumberFormat(undefined, {
+      style: 'currency',
+      currency,
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(n);
+  } catch {
+    return `${currency} ${n.toFixed(2)}`;
+  }
+}

@@ -9,7 +9,7 @@ import {
   ROLES,
   type OrgRoleName,
 } from '@bulk-ads/shared';
-import { OrganizationRole, SubscriptionPlan, SubscriptionStatus } from '@prisma/client';
+import { OrganizationRole } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { AuthUser } from '../../common/decorators/current-user.decorator';
 
@@ -63,13 +63,6 @@ export class OrganizationService {
     return this.prisma.$transaction(async (tx) => {
       const org = await tx.organization.create({
         data: { name: orgName },
-      });
-      await tx.subscription.create({
-        data: {
-          organizationId: org.id,
-          plan: SubscriptionPlan.FREE,
-          status: SubscriptionStatus.ACTIVE,
-        },
       });
       const member = await tx.organizationMember.create({
         data: {

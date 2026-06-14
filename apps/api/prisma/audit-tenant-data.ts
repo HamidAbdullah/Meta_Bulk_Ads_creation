@@ -2,6 +2,7 @@
  * Read-only tenant + Facebook account audit. Safe to run in any environment.
  * Usage: pnpm --filter @bulk-ads/api audit:tenant
  */
+import './load-env';
 import { PrismaClient } from '@prisma/client';
 
 const prisma = new PrismaClient();
@@ -107,14 +108,10 @@ async function main() {
   });
   console.log(`  Connected but no synced ad accounts: ${fbNoMeta}`);
 
-  const orgsWithoutSub = await prisma.organization.count({
-    where: { subscription: null },
-  });
   const usersWithoutOrg = await prisma.user.count({
     where: { organizationMembers: { none: {} } },
   });
   console.log('\n=== Organization health ===');
-  console.log(`  Orgs without subscription: ${orgsWithoutSub}`);
   console.log(`  Users without org membership: ${usersWithoutOrg}`);
 
   console.log('\n=== Summary JSON ===');
@@ -135,7 +132,6 @@ async function main() {
           orphaned: fbNoOrg,
           noSyncedAccounts: fbNoMeta,
         },
-        orgsWithoutSub,
         usersWithoutOrg,
       },
       null,

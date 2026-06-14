@@ -2,6 +2,9 @@ import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import {
   META_AUTH_ERROR_CODES,
   META_AUTH_MESSAGES,
+  META_FACEBOOK_POPUP_SCOPES,
+  META_LOGIN_OPTIONAL_SCOPES,
+  META_LOGIN_REQUIRED_SCOPES,
   metaAuthMessageFromGraph,
 } from '@bulk-ads/shared';
 import { FacebookTokenStatus } from '@prisma/client';
@@ -87,6 +90,11 @@ export class MetaAssetSyncService implements OnModuleInit {
     const credentials = await this.metaAppCredentials.resolveForUser(userId);
     const warnings: string[] = [];
 
+    this.logger.log(
+      { organizationId, userId, facebookUserId, facebookAccountId },
+      '[SyncAllAssets] Starting full Meta asset sync',
+    );
+
     try {
       const profile = await this.metaApi.getUserProfile(accessToken, credentials);
       await this.prisma.facebookAccount.update({
@@ -120,6 +128,8 @@ export class MetaAssetSyncService implements OnModuleInit {
     let adAccounts: Awaited<ReturnType<MetaApiService['getAdAccounts']>> = [];
     let pages: Awaited<ReturnType<MetaApiService['getFacebookPages']>> = [];
     let businesses: Awaited<ReturnType<MetaApiService['getBusinesses']>> = [];
+
+    // Fetch ad accounts independently — never let pages/business errors block this
     try {
       adAccounts = await this.syncAdAccountsFromApi(
         organizationId,
@@ -130,15 +140,30 @@ export class MetaAssetSyncService implements OnModuleInit {
         facebookUserId,
         credentials,
       );
+    } catch (err) {
+      const raw = (err as Error).message;
+      warnings.push(`Ad accounts sync failed: ${raw}`);
+      this.logger.warn({ organizationId, facebookUserId, err: raw }, '[SyncAllAssets] Ad account sync failed');
+      const friendly = metaAuthMessageFromGraph(raw);
+      if (friendly) warnings.push(friendly.fix ? `${friendly.message} ${friendly.fix}` : friendly.message);
+    }
+
+    // Fetch pages independently — requires pages_show_list scope
+    try {
       pages = await this.metaApi.getFacebookPages(accessToken, credentials);
+    } catch (err) {
+      const raw = (err as Error).message;
+      warnings.push(`Pages sync skipped: ${raw}`);
+      this.logger.warn({ organizationId, facebookUserId, err: raw }, '[SyncAllAssets] Pages fetch failed — pages_show_list may not be granted');
+    }
+
+    // Fetch businesses independently — requires business_management scope
+    try {
       businesses = await this.metaApi.getBusinesses(accessToken, credentials);
     } catch (err) {
       const raw = (err as Error).message;
-      warnings.push(raw);
-      const friendly = metaAuthMessageFromGraph(raw);
-      if (friendly) {
-        warnings.push(friendly.fix ? `${friendly.message} ${friendly.fix}` : friendly.message);
-      }
+      warnings.push(`Business Managers sync skipped: ${raw}`);
+      this.logger.warn({ organizationId, facebookUserId, err: raw }, '[SyncAllAssets] Businesses fetch failed — business_management may not be granted');
     }
     let instagramCount = 0;
 
@@ -264,13 +289,37 @@ export class MetaAssetSyncService implements OnModuleInit {
       warnings,
     };
 
+    this.logger.log(
+      {
+        organizationId,
+        facebookUserId,
+        adAccountCount: adAccounts.length,
+        pageCount: pages.length,
+        instagramCount,
+        businessCount: businesses.length,
+        warningCount: warnings.length,
+        warnings,
+      },
+      '[SyncAllAssets] Sync complete',
+    );
+
     if (adAccounts.length === 0) {
       const credsHint = warnings.some(
         (w) => w.includes('appsecret_proof') || w.includes('META_APP_SECRET'),
       );
+      const permissionHint = warnings.some(
+        (w) =>
+          w.includes('(#100)') ||
+          w.includes('Missing Permission') ||
+          w.includes('(#200)') ||
+          w.includes('ads_management') ||
+          w.includes('permission'),
+      );
       result.userMessage = credsHint
         ? META_AUTH_MESSAGES[META_AUTH_ERROR_CODES.APP_CREDENTIALS_MISMATCH]
-        : META_AUTH_MESSAGES[META_AUTH_ERROR_CODES.NO_AD_ACCOUNTS];
+        : permissionHint
+          ? META_AUTH_MESSAGES[META_AUTH_ERROR_CODES.PERMISSION_MISSING]
+          : META_AUTH_MESSAGES[META_AUTH_ERROR_CODES.NO_AD_ACCOUNTS];
     }
 
     return result;
@@ -324,6 +373,20 @@ export class MetaAssetSyncService implements OnModuleInit {
   /**
    * Fetch ad accounts live from Meta Graph API, upsert DB ids for FK references,
    * and deactivate any accounts Meta no longer returns (revoked/disabled access).
+   *
+   * account_status values (Meta):
+   *   1  = ACTIVE
+   *   2  = DISABLED (by advertiser)
+   *   3  = UNSETTLED
+   *   7  = PENDING_RISK_REVIEW
+   *   9  = IN_GRACE_PERIOD
+   *   100 = PENDING_CLOSURE
+   *   101 = CLOSED
+   *   201 = ANY_ACTIVE
+   *   202 = ANY_CLOSED
+   *
+   * We accept all statuses except 101 (CLOSED) and 100 (PENDING_CLOSURE) so that
+   * disabled/suspended/grace-period accounts still appear for users to see.
    */
   async syncAdAccountsFromApi(
     organizationId: string,
@@ -336,9 +399,151 @@ export class MetaAssetSyncService implements OnModuleInit {
   ) {
     const encrypted = this.encryption.encrypt(accessToken);
     const creds = credentials ?? (await this.metaAppCredentials.resolveForUser(userId));
+
     const remote = await this.metaApi.getAdAccounts(accessToken, creds);
-    const adAccounts = remote.filter(
-      (ad) => ad.account_status == null || ad.account_status === 1,
+
+    const REQUIRED_SCOPES_FOR_ADS: string[] = [...META_FACEBOOK_POPUP_SCOPES];
+
+    // ── Permission audit: GET /me/permissions (authoritative) ─────────────────
+    // This is the FIRST thing to check — it tells us exactly what the user granted.
+    // If ads_management is missing, Marketing API calls will fail with (#100).
+    try {
+      const perms = await this.metaApi.getGrantedPermissions(accessToken, creds);
+      const granted = perms.filter((p) => p.status === 'granted').map((p) => p.permission);
+      const declined = perms.filter((p) => p.status === 'declined').map((p) => p.permission);
+      const missing = REQUIRED_SCOPES_FOR_ADS.filter((s) => !granted.includes(s));
+
+      this.logger.log(
+        {
+          facebookUserId,
+          organizationId,
+          endpoint: 'GET /me/permissions',
+          grantedPermissions: granted,
+          declinedPermissions: declined,
+          requiredScopes: REQUIRED_SCOPES_FOR_ADS,
+          missingScopes: missing,
+          hasAdsManagement: granted.includes('ads_management'),
+          hasAdsRead: granted.includes('ads_read'),
+          hasBusinessManagement: granted.includes('business_management'),
+          hasPagesShowList: granted.includes('pages_show_list'),
+          hasPagesReadEngagement: granted.includes('pages_read_engagement'),
+          hasInstagramBasic: granted.includes('instagram_basic'),
+          verdict: missing.length === 0 ? 'ALL_REQUIRED_SCOPES_GRANTED' : `MISSING_SCOPES: [${missing.join(', ')}]`,
+        },
+        '[AdAccountSync] ── PERMISSION AUDIT (GET /me/permissions) ──',
+      );
+
+      if (missing.length > 0) {
+        this.logger.warn(
+          {
+            facebookUserId,
+            organizationId,
+            missingScopes: missing,
+            rootCause:
+              missing.includes('ads_management')
+                ? '(#100) Missing Permission errors on Marketing API calls are caused by missing ads_management scope.'
+                : `Missing scope(s): ${missing.join(', ')}`,
+            fix: 'User must disconnect and reconnect Facebook, granting all requested permissions. If Meta app is in development mode, the Facebook user must be added as a Tester or Developer in Meta App Dashboard → Roles.',
+          },
+          `[AdAccountSync] ⚠️ MISSING REQUIRED PERMISSIONS: ${missing.join(', ')}`,
+        );
+      }
+
+      const missingOptional = META_LOGIN_OPTIONAL_SCOPES.filter((s) => !granted.includes(s));
+      if (missingOptional.length > 0) {
+        this.logger.warn(
+          {
+            facebookUserId,
+            organizationId,
+            missingOptionalScopes: missingOptional,
+            fix: 'Instagram-linked ads may be limited. Optional instagram_basic was not granted at login.',
+          },
+          `[AdAccountSync] Optional scopes not granted: ${missingOptional.join(', ')}`,
+        );
+      }
+    } catch (err) {
+      this.logger.warn(
+        { facebookUserId, err: (err as Error).message },
+        '[AdAccountSync] Could not fetch /me/permissions — continuing',
+      );
+    }
+
+    // ── Token inspection via debug_token ──────────────────────────────────────
+    try {
+      const inspection = await this.metaApi.inspectAccessToken(accessToken, creds);
+      this.logger.log(
+        {
+          facebookUserId,
+          organizationId,
+          tokenIsValid: inspection.isValid,
+          tokenAppId: inspection.appId,
+          tokenExpiry: inspection.expiresAt
+            ? new Date(inspection.expiresAt * 1000).toISOString()
+            : null,
+          scopesFromDebugToken: inspection.scopes ?? [],
+          missingScopesFromDebugToken: REQUIRED_SCOPES_FOR_ADS.filter(
+            (s) => !(inspection.scopes ?? []).includes(s),
+          ),
+          note: 'debug_token scopes may be a subset of actual granted scopes — /me/permissions is more authoritative',
+        },
+        '[AdAccountSync] debug_token inspection',
+      );
+    } catch (err) {
+      this.logger.warn(
+        { err: (err as Error).message },
+        '[AdAccountSync] Could not inspect token via debug_token — continuing',
+      );
+    }
+
+    this.logger.log(
+      {
+        organizationId,
+        facebookUserId,
+        facebookAccountId,
+        rawCount: remote.length,
+        rawAccounts: remote.map((a) => ({
+          id: a.id,
+          name: a.name,
+          account_status: a.account_status,
+        })),
+      },
+      '[AdAccountSync] Raw ad accounts from Graph API before filtering',
+    );
+
+    // Only exclude permanently closed / pending-closure accounts.
+    // Status 1=ACTIVE, 2=DISABLED, 3=UNSETTLED, 7=PENDING_RISK_REVIEW, 9=IN_GRACE_PERIOD
+    // are all kept so users can see all their accessible accounts.
+    const EXCLUDED_STATUSES = new Set([100, 101]); // PENDING_CLOSURE, CLOSED
+    const adAccounts = remote.filter((ad) => !EXCLUDED_STATUSES.has(ad.account_status as number));
+
+    const filtered = remote.filter((ad) => EXCLUDED_STATUSES.has(ad.account_status as number));
+    if (filtered.length > 0) {
+      this.logger.log(
+        {
+          filteredOut: filtered.map((a) => ({
+            id: a.id,
+            name: a.name,
+            account_status: a.account_status,
+          })),
+        },
+        '[AdAccountSync] Ad accounts excluded (CLOSED/PENDING_CLOSURE status)',
+      );
+    }
+
+    this.logger.log(
+      {
+        organizationId,
+        facebookUserId,
+        totalFromApi: remote.length,
+        afterFilter: adAccounts.length,
+        excludedCount: filtered.length,
+        keptAccounts: adAccounts.map((a) => ({
+          id: a.id,
+          name: a.name,
+          account_status: a.account_status,
+        })),
+      },
+      '[AdAccountSync] Ad accounts after status filter — persisting to DB',
     );
 
     for (const ad of adAccounts) {
@@ -350,6 +555,8 @@ export class MetaAssetSyncService implements OnModuleInit {
         update: {
           name: ad.name,
           accountStatus: ad.account_status ?? null,
+          currency: (ad as { currency?: string }).currency ?? undefined,
+          timezone: (ad as { timezone_name?: string }).timezone_name ?? undefined,
           syncedAt: new Date(),
         },
         create: {
@@ -357,6 +564,8 @@ export class MetaAssetSyncService implements OnModuleInit {
           metaAdAccountId,
           name: ad.name,
           accountStatus: ad.account_status ?? null,
+          currency: (ad as { currency?: string }).currency ?? null,
+          timezone: (ad as { timezone_name?: string }).timezone_name ?? null,
           syncedAt: new Date(),
         },
       });
@@ -385,21 +594,39 @@ export class MetaAssetSyncService implements OnModuleInit {
           metaAdAccountDbId: metaAd.id,
         },
       });
+
+      this.logger.log(
+        { metaAdAccountId, accountName: ad.name, account_status: ad.account_status, organizationId },
+        '[AdAccountSync] Upserted ad account to DB',
+      );
     }
 
     const syncedMetaAccountIds = adAccounts.map((ad) => ad.id.replace(/^act_/, ''));
 
-    await this.prisma.metaAccount.updateMany({
-      where: {
-        organizationId,
-        facebookAccountId,
-        isActive: true,
-        ...(syncedMetaAccountIds.length > 0
-          ? { metaAccountId: { notIn: syncedMetaAccountIds } }
-          : {}),
-      },
-      data: { isActive: false },
-    });
+    // Only deactivate accounts that Meta no longer returns if we got at least one account back.
+    // If Meta returned zero accounts (e.g. temporary API error), preserve existing records.
+    if (syncedMetaAccountIds.length > 0) {
+      const deactivated = await this.prisma.metaAccount.updateMany({
+        where: {
+          organizationId,
+          facebookAccountId,
+          isActive: true,
+          metaAccountId: { notIn: syncedMetaAccountIds },
+        },
+        data: { isActive: false },
+      });
+      if (deactivated.count > 0) {
+        this.logger.log(
+          { organizationId, deactivatedCount: deactivated.count, syncedMetaAccountIds },
+          '[AdAccountSync] Deactivated ad accounts no longer returned by Meta',
+        );
+      }
+    } else {
+      this.logger.warn(
+        { organizationId, facebookUserId },
+        '[AdAccountSync] Zero ad accounts returned from Meta — preserving existing DB records (not deactivating)',
+      );
+    }
 
     const primaryFacebook = await this.prisma.facebookAccount.findFirst({
       where: { organizationId, isPrimary: true },
@@ -421,6 +648,21 @@ export class MetaAssetSyncService implements OnModuleInit {
         data: { isActive: false },
       });
     }
+
+    // Log final DB state
+    const finalDbAccounts = await this.prisma.metaAccount.findMany({
+      where: { organizationId, isActive: true },
+      select: { id: true, metaAccountId: true, accountName: true },
+    });
+    this.logger.log(
+      {
+        organizationId,
+        facebookUserId,
+        dbActiveAccountCount: finalDbAccounts.length,
+        dbAccounts: finalDbAccounts,
+      },
+      '[AdAccountSync] Final active ad accounts in DB after sync',
+    );
 
     return adAccounts;
   }

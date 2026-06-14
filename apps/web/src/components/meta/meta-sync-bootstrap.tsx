@@ -20,20 +20,10 @@ type FacebookAccountRow = {
   isPrimary: boolean;
 };
 
-const META_QUERY_KEYS = [
-  'meta-accounts',
-  'meta-status',
-  'meta-facebook-accounts',
-  'meta-pages',
-  'meta-instagram',
-  'meta-businesses',
-  'dashboard',
-  'campaigns',
-  'jobs',
-  'creatives',
-] as const;
+const META_SYNC_SESSION_KEY = 'meta-sync-session';
+const META_QUERY_KEYS = ['meta-accounts', 'meta-status'] as const;
 
-/** Re-sync Meta ad accounts from Facebook on every authenticated app open. */
+/** Re-sync Meta ad accounts once per browser session — avoids refetch storms on tab switch. */
 export function MetaSyncBootstrap() {
   const accessToken = useAuthStore((s) => s.accessToken);
   const setFacebook = useAuthStore((s) => s.setFacebook);
@@ -44,11 +34,17 @@ export function MetaSyncBootstrap() {
     if (!accessToken || ranForToken.current === accessToken) return;
     ranForToken.current = accessToken;
 
+    const sessionKey = `${META_SYNC_SESSION_KEY}:${accessToken.slice(-12)}`;
+    const alreadySynced = typeof window !== 'undefined' && sessionStorage.getItem(sessionKey) === '1';
+
     const sync = async () => {
-      try {
-        await api.post('/meta/sync-assets', undefined, accessToken);
-      } catch {
-        /* No Facebook connection or token expired — still refresh from DB */
+      if (!alreadySynced) {
+        try {
+          await api.post('/meta/sync-assets', undefined, accessToken);
+        } catch {
+          /* No Facebook connection or token expired — still refresh from DB */
+        }
+        sessionStorage.setItem(sessionKey, '1');
       }
 
       try {

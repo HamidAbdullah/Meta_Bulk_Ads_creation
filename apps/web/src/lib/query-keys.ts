@@ -9,6 +9,16 @@ export const queryKeys = {
   creatives: (accountId: string | null, page: number) =>
     ['creatives', accountId ?? 'all', page] as const,
   dashboard: (accountId: string | null) => ['dashboard', accountId ?? 'all'] as const,
+  adInsights: (accountId: string | null, datePreset: string) =>
+    ['ad-insights', accountId ?? 'all', datePreset] as const,
+  briefing: (accountId: string | null, datePreset: string) =>
+    ['briefing', accountId ?? 'all', datePreset] as const,
+  growthHub: (accountId: string | null, datePreset: string) =>
+    ['growth-hub', accountId ?? 'all', datePreset] as const,
+  audienceIntel: (accountId: string | null, datePreset: string) =>
+    ['audience-intel', accountId ?? 'all', datePreset] as const,
+  creativeIntel: (accountId: string | null, datePreset: string) =>
+    ['creative-intel', accountId ?? 'all', datePreset] as const,
 };
 
 export function withMetaAccountParam(

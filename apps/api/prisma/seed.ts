@@ -1,4 +1,5 @@
-import { PrismaClient, OrganizationRole, SubscriptionPlan, SubscriptionStatus } from '@prisma/client';
+import './load-env';
+import { PrismaClient, OrganizationRole } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
 import { PERMISSIONS, PLATFORM_PERMISSIONS, ROLE_PERMISSIONS, ROLES } from '@bulk-ads/shared';
 
@@ -61,13 +62,6 @@ async function main() {
     if (!existingMembership) {
       const org = await prisma.organization.create({
         data: { name: 'Platform Admin Workspace' },
-      });
-      await prisma.subscription.create({
-        data: {
-          organizationId: org.id,
-          plan: SubscriptionPlan.FREE,
-          status: SubscriptionStatus.ACTIVE,
-        },
       });
       await prisma.organizationMember.create({
         data: {

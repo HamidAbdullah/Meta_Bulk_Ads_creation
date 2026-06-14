@@ -1,10 +1,14 @@
 'use client';
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Check, Building2 } from 'lucide-react';
+import { Check, Building2, ShieldAlert } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useAuthStore } from '@/stores/auth-store';
 import { useMetaStore } from '@/stores/meta-store';
+import { isFirebaseConfigured } from '@/lib/firebase/config';
+import { signInWithFacebookPopup } from '@/lib/firebase/facebook-auth';
+import { authenticateWithBackend } from '@/lib/auth/facebook-session';
+import { toast } from '@/components/ui/sonner';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 
@@ -17,13 +21,14 @@ export interface AdAccountOption {
 
 interface AdAccountSelectorProps {
   accounts: AdAccountOption[];
-  userMessage?: { title: string; message: string; fix?: string };
+  userMessage?: { code?: string; title: string; message: string; fix?: string };
   onSelected?: () => void;
   className?: string;
 }
 
 /**
  * Per-user ad account picker — never uses a global/hardcoded account.
+ * Shows a reconnect button when permissions are missing (PERMISSION_MISSING).
  */
 export function AdAccountSelector({
   accounts,
@@ -32,8 +37,41 @@ export function AdAccountSelector({
   className,
 }: AdAccountSelectorProps) {
   const token = useAuthStore((s) => s.accessToken);
+  const setAuth = useAuthStore((s) => s.setAuth);
   const setSelected = useMetaStore((s) => s.setFilterAccountId);
   const qc = useQueryClient();
+
+  // Re-consent flow — forces a new permission dialog so the user can grant
+  // ads_management and any other missing scopes
+  const reconnect = useMutation({
+    mutationFn: async () => {
+      if (!isFirebaseConfigured()) throw new Error('Firebase is not configured');
+      const fb = await signInWithFacebookPopup();
+      return authenticateWithBackend(fb, token);
+    },
+    onSuccess: (session) => {
+      if ('accessToken' in session) {
+        setAuth({
+          accessToken: session.accessToken,
+          refreshToken: session.refreshToken,
+          user: session.user,
+          facebook: session.facebook
+            ? {
+                id: session.facebook.id,
+                name: session.facebook.name,
+                email: session.facebook.email,
+                pictureUrl: session.facebook.pictureUrl,
+              }
+            : null,
+        });
+      }
+      toast.success('Permissions updated — ad accounts re-synced');
+      qc.invalidateQueries();
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : 'Reconnect failed');
+    },
+  });
 
   const selectMutation = useMutation({
     mutationFn: (metaAccountDbId: string) =>
@@ -46,18 +84,57 @@ export function AdAccountSelector({
     },
   });
 
+  const isPermissionError = userMessage?.code === 'PERMISSION_MISSING';
+
   if (!accounts.length) {
     return (
-      <div className={cn('rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm', className)}>
-        <p className="font-medium text-amber-900">
+      <div
+        className={cn(
+          'rounded-lg border p-4 text-sm',
+          isPermissionError
+            ? 'border-red-200 bg-red-50 dark:border-red-900/40 dark:bg-red-950/20'
+            : 'border-amber-200 bg-amber-50 dark:border-amber-900/40 dark:bg-amber-950/20',
+          className,
+        )}
+      >
+        <p
+          className={cn(
+            'font-medium flex items-center gap-2',
+            isPermissionError ? 'text-red-900 dark:text-red-200' : 'text-amber-900 dark:text-amber-200',
+          )}
+        >
+          {isPermissionError && <ShieldAlert className="h-4 w-4 shrink-0" />}
           {userMessage?.title ?? 'No ad accounts found'}
         </p>
-        <p className="mt-1 text-amber-800">
+        <p
+          className={cn(
+            'mt-1',
+            isPermissionError ? 'text-red-800 dark:text-red-300' : 'text-amber-800 dark:text-amber-300',
+          )}
+        >
           {userMessage?.message ??
             'This Facebook user has no ad accounts visible to the app. Assign access in Meta Business Manager or reconnect with a token that has ads_read.'}
         </p>
         {userMessage?.fix && (
-          <p className="mt-2 text-xs text-amber-700">{userMessage.fix}</p>
+          <p
+            className={cn(
+              'mt-2 text-xs',
+              isPermissionError ? 'text-red-700 dark:text-red-400' : 'text-amber-700 dark:text-amber-400',
+            )}
+          >
+            {userMessage.fix}
+          </p>
+        )}
+        {isPermissionError && isFirebaseConfigured() && (
+          <Button
+            type="button"
+            size="sm"
+            className="mt-3 bg-[#1877F2] hover:bg-[#166fe0] text-white"
+            onClick={() => reconnect.mutate()}
+            disabled={reconnect.isPending}
+          >
+            {reconnect.isPending ? 'Reconnecting…' : 'Reconnect Facebook & grant permissions'}
+          </Button>
         )}
       </div>
     );

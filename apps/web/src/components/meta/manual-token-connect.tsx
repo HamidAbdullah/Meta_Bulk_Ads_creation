@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { META_LOGIN_REQUIRED_SCOPES } from '@bulk-ads/shared';
 import { api, ApiError } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -103,9 +104,7 @@ export function ManualTokenConnect({ authToken, onMessage, disabled }: ManualTok
         >
           Graph API Explorer
         </a>
-        . Required: <code className="text-xs">ads_read</code> or{' '}
-        <code className="text-xs">ads_management</code>, plus{' '}
-        <code className="text-xs">pages_show_list</code> for pages/Instagram.
+        . Required scopes: {META_LOGIN_REQUIRED_SCOPES.join(', ')}.
       </p>
     </div>
   );
