@@ -59,10 +59,27 @@ export interface MetaInsightsRow {
   clicks?: string;
   spend?: string;
   reach?: string;
+  frequency?: string;
   cpc?: string;
   cpm?: string;
   ctr?: string;
+  inline_link_clicks?: string;
+  cost_per_inline_link_click?: string;
 }
+
+export interface MetaPageInsightMetric {
+  name: string;
+  title?: string;
+  period?: string;
+  values: Array<{ value?: number; end_time?: string }>;
+}
+
+/** Marketing API + Page Insights field sets used by the dashboard */
+export const META_AD_INSIGHTS_FIELDS =
+  'impressions,clicks,spend,reach,frequency,cpc,cpm,ctr,inline_link_clicks,cost_per_inline_link_click,date_start,date_stop';
+
+export const META_PAGE_INSIGHTS_METRICS =
+  'page_impressions,page_engaged_users,page_post_engagements,page_fans';
 
 export type MetaInsightsDatePreset =
   | 'today'
@@ -101,6 +118,7 @@ export class MetaApiService {
       return [
         { permission: 'pages_show_list', status: 'granted' },
         { permission: 'pages_read_engagement', status: 'granted' },
+        { permission: 'read_insights', status: 'granted' },
         { permission: 'business_management', status: 'granted' },
         { permission: 'ads_read', status: 'granted' },
         { permission: 'ads_management', status: 'granted' },
@@ -460,7 +478,7 @@ export class MetaApiService {
     }
     const accountId = adAccountId.startsWith('act_') ? adAccountId : `act_${adAccountId}`;
     const query: Record<string, string> = {
-      fields: 'impressions,clicks,spend,reach,cpc,cpm,ctr,date_start,date_stop',
+      fields: META_AD_INSIGHTS_FIELDS,
       date_preset: datePreset,
       limit: '500',
     };
@@ -516,10 +534,53 @@ export class MetaApiService {
       accessToken,
       `${accountId}/insights`,
       {
-        fields: 'campaign_id,campaign_name,impressions,clicks,spend,reach,ctr',
+        fields: 'campaign_id,campaign_name,impressions,clicks,spend,reach,ctr,cpc,cpm,frequency,inline_link_clicks',
         level: 'campaign',
         date_preset: datePreset,
         limit: String(options.limit ?? 25),
+      },
+      options.credentials,
+    );
+    return data.data ?? [];
+  }
+
+  /**
+   * Facebook Page Insights (requires read_insights + pages_read_engagement).
+   * @see GET /{page-id}/insights
+   */
+  async getPageInsights(
+    accessToken: string,
+    pageId: string,
+    options: {
+      datePreset?: MetaInsightsDatePreset;
+      credentials?: MetaAppCredentials;
+    } = {},
+  ): Promise<MetaPageInsightMetric[]> {
+    const datePreset = options.datePreset ?? 'last_7d';
+    if (isMockMeta()) {
+      const days =
+        datePreset === 'last_30d' ? 7 : datePreset === 'last_14d' ? 7 : 7;
+      const now = new Date();
+      const mk = (base: number) =>
+        Array.from({ length: days }, (_, i) => {
+          const d = new Date(now);
+          d.setDate(d.getDate() - (days - 1 - i));
+          return { value: base + i * 12, end_time: d.toISOString() };
+        });
+      return [
+        { name: 'page_impressions', period: 'day', values: mk(800) },
+        { name: 'page_engaged_users', period: 'day', values: mk(120) },
+        { name: 'page_post_engagements', period: 'day', values: mk(45) },
+        { name: 'page_fans', period: 'day', values: mk(5200) },
+      ];
+    }
+    const data = await this.graphGet<{ data: MetaPageInsightMetric[] }>(
+      accessToken,
+      `${pageId}/insights`,
+      {
+        metric: META_PAGE_INSIGHTS_METRICS,
+        period: 'day',
+        date_preset: datePreset,
       },
       options.credentials,
     );

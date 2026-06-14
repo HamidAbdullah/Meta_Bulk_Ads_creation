@@ -88,6 +88,7 @@ export function metaAuthMessageFromGraph(raw: string): MetaAuthUserMessage | nul
 export const META_FACEBOOK_POPUP_SCOPES = [
   'pages_show_list',
   'pages_read_engagement',
+  'read_insights',
   'business_management',
   'ads_read',
   'ads_management',
@@ -101,6 +102,7 @@ export const META_LOGIN_OPTIONAL_SCOPES = ['instagram_basic'] as const;
  *
  * pages_show_list — list Facebook Pages via /me/accounts.
  * pages_read_engagement — Meta dependency for ads_management; Page node reads (IG linkage).
+ * read_insights — Page Insights API (GET /{page-id}/insights) for dashboard engagement metrics.
  * business_management — Business Managers, owned/client ad accounts.
  * ads_read — list ad accounts, read creatives/pixels.
  * ads_management — create campaigns, ad sets, ads, and creatives.

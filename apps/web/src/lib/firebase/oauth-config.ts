@@ -8,6 +8,7 @@ import { firebaseConfig, isFirebaseConfigured } from "./config";
  *
  * pages_show_list — list Facebook Pages via /me/accounts
  * pages_read_engagement — Meta dependency for ads_management; Page/IG linkage
+ * read_insights — Page Insights on dashboard (GET /{page-id}/insights)
  * business_management — /me/businesses, owned/client ad accounts
  * ads_read — /me/adaccounts and read-only Marketing API
  * ads_management — create campaigns, ad sets, ads, creatives

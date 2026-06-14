@@ -88,6 +88,10 @@ type AdInsightsData =
         spend: number;
         reach: number;
         ctr: number;
+        cpc: number;
+        cpm: number;
+        frequency: number;
+        inlineLinkClicks: number;
       };
       daily: {
         date: string;
@@ -95,6 +99,7 @@ type AdInsightsData =
         clicks: number;
         spend: number;
         reach: number;
+        inlineLinkClicks: number;
       }[];
       campaigns: {
         campaignId: string;
@@ -104,7 +109,21 @@ type AdInsightsData =
         spend: number;
         reach: number;
         ctr: number;
+        cpc: number;
+        cpm: number;
+        inlineLinkClicks: number;
       }[];
+      pageInsights: {
+        pageId: string;
+        pageName: string | null;
+        summary: {
+          pageImpressions: number;
+          pageEngagedUsers: number;
+          pagePostEngagements: number;
+          pageFans: number;
+        };
+        source: string;
+      } | null;
     }
   | {
       available: false;
@@ -342,7 +361,7 @@ export default function DashboardPage() {
                 </Alert>
               )}
 
-              <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+              <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-4">
                 {[
                   {
                     label: 'Impressions',
@@ -352,6 +371,11 @@ export default function DashboardPage() {
                   {
                     label: 'Clicks',
                     value: formatCompact(insights.summary.clicks),
+                    icon: MousePointerClick,
+                  },
+                  {
+                    label: 'Link clicks',
+                    value: formatCompact(insights.summary.inlineLinkClicks),
                     icon: MousePointerClick,
                   },
                   {
@@ -368,6 +392,16 @@ export default function DashboardPage() {
                     label: 'CTR',
                     value: `${insights.summary.ctr.toFixed(2)}%`,
                     icon: TrendingUp,
+                  },
+                  {
+                    label: 'CPC',
+                    value: formatSpend(insights.summary.cpc, insights.currency),
+                    icon: DollarSign,
+                  },
+                  {
+                    label: 'CPM',
+                    value: formatSpend(insights.summary.cpm, insights.currency),
+                    icon: DollarSign,
                   },
                 ].map((s) => {
                   const Icon = s.icon;
@@ -439,6 +473,47 @@ export default function DashboardPage() {
                 </Card>
               </div>
 
+              {insights.pageInsights && (
+                <Card className="border-border/60 shadow-sm">
+                  <CardHeader>
+                    <CardTitle>Facebook Page insights</CardTitle>
+                    <CardDescription>
+                      {insights.pageInsights.pageName ?? 'Connected Page'} · read_insights ·{' '}
+                      {insights.pageInsights.source}
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                      {[
+                        {
+                          label: 'Page impressions',
+                          value: formatCompact(insights.pageInsights.summary.pageImpressions),
+                        },
+                        {
+                          label: 'Engaged users',
+                          value: formatCompact(insights.pageInsights.summary.pageEngagedUsers),
+                        },
+                        {
+                          label: 'Post engagements',
+                          value: formatCompact(insights.pageInsights.summary.pagePostEngagements),
+                        },
+                        {
+                          label: 'Page fans',
+                          value: formatCompact(insights.pageInsights.summary.pageFans),
+                        },
+                      ].map((item) => (
+                        <div key={item.label} className="rounded-lg border border-border/60 p-4">
+                          <p className="text-xs text-muted-foreground uppercase tracking-wide">
+                            {item.label}
+                          </p>
+                          <p className="text-2xl font-bold tabular-nums mt-1">{item.value}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </CardContent>
+                </Card>
+              )}
+
               {insights.campaigns.length > 0 && (
                 <Card className="border-border/60 shadow-sm">
                   <CardHeader>
@@ -453,7 +528,9 @@ export default function DashboardPage() {
                             <th className="pb-3 font-medium">Campaign</th>
                             <th className="pb-3 font-medium text-right">Impressions</th>
                             <th className="pb-3 font-medium text-right">Clicks</th>
+                            <th className="pb-3 font-medium text-right">Link clicks</th>
                             <th className="pb-3 font-medium text-right">Spend</th>
+                            <th className="pb-3 font-medium text-right">CPC</th>
                             <th className="pb-3 font-medium text-right">CTR</th>
                           </tr>
                         </thead>
@@ -468,7 +545,13 @@ export default function DashboardPage() {
                                 {formatCompact(c.clicks)}
                               </td>
                               <td className="py-3 text-right tabular-nums text-muted-foreground">
+                                {formatCompact(c.inlineLinkClicks)}
+                              </td>
+                              <td className="py-3 text-right tabular-nums text-muted-foreground">
                                 {formatSpend(c.spend, insights.currency)}
+                              </td>
+                              <td className="py-3 text-right tabular-nums text-muted-foreground">
+                                {formatSpend(c.cpc, insights.currency)}
                               </td>
                               <td className="py-3 text-right tabular-nums text-muted-foreground">
                                 {c.ctr.toFixed(2)}%

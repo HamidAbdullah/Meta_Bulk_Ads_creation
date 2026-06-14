@@ -15,13 +15,53 @@ function parseInsightMetric(value?: string): number {
   return Number.isFinite(n) ? n : 0;
 }
 
-function sumInsightRows(rows: { impressions?: string; clicks?: string; spend?: string; reach?: string }[]) {
+function sumInsightRows(
+  rows: {
+    impressions?: string;
+    clicks?: string;
+    spend?: string;
+    reach?: string;
+    frequency?: string;
+    inline_link_clicks?: string;
+  }[],
+) {
   const impressions = rows.reduce((acc, r) => acc + parseInsightMetric(r.impressions), 0);
   const clicks = rows.reduce((acc, r) => acc + parseInsightMetric(r.clicks), 0);
   const spend = rows.reduce((acc, r) => acc + parseInsightMetric(r.spend), 0);
   const reach = rows.reduce((acc, r) => acc + parseInsightMetric(r.reach), 0);
+  const inlineLinkClicks = rows.reduce((acc, r) => acc + parseInsightMetric(r.inline_link_clicks), 0);
   const ctr = impressions > 0 ? (clicks / impressions) * 100 : 0;
-  return { impressions, clicks, spend, reach, ctr: Math.round(ctr * 100) / 100 };
+  const cpc = clicks > 0 ? spend / clicks : 0;
+  const cpm = impressions > 0 ? (spend / impressions) * 1000 : 0;
+  const freqValues = rows.map((r) => parseInsightMetric(r.frequency)).filter((v) => v > 0);
+  const frequency =
+    freqValues.length > 0 ? freqValues.reduce((a, b) => a + b, 0) / freqValues.length : 0;
+  return {
+    impressions,
+    clicks,
+    spend,
+    reach,
+    ctr: Math.round(ctr * 100) / 100,
+    cpc: Math.round(cpc * 100) / 100,
+    cpm: Math.round(cpm * 100) / 100,
+    frequency: Math.round(frequency * 100) / 100,
+    inlineLinkClicks,
+  };
+}
+
+function summarizePageInsights(
+  metrics: Array<{ name: string; values: Array<{ value?: number }> }>,
+) {
+  const totals: Record<string, number> = {};
+  for (const m of metrics) {
+    totals[m.name] = (m.values ?? []).reduce((sum, v) => sum + (v.value ?? 0), 0);
+  }
+  return {
+    pageImpressions: totals.page_impressions ?? 0,
+    pageEngagedUsers: totals.page_engaged_users ?? 0,
+    pagePostEngagements: totals.page_post_engagements ?? 0,
+    pageFans: totals.page_fans ?? 0,
+  };
 }
 
 @Injectable()
@@ -229,6 +269,7 @@ export class MetricsService {
         clicks: parseInsightMetric(row.clicks),
         spend: parseInsightMetric(row.spend),
         reach: parseInsightMetric(row.reach),
+        inlineLinkClicks: parseInsightMetric(row.inline_link_clicks),
       }));
 
       const campaigns = campaignRows.map((row) => ({
@@ -239,7 +280,41 @@ export class MetricsService {
         spend: parseInsightMetric(row.spend),
         reach: parseInsightMetric(row.reach),
         ctr: parseInsightMetric(row.ctr),
+        cpc: parseInsightMetric(row.cpc),
+        cpm: parseInsightMetric(row.cpm),
+        inlineLinkClicks: parseInsightMetric(row.inline_link_clicks),
       }));
+
+      let pageInsights: {
+        pageId: string;
+        pageName: string | null;
+        summary: ReturnType<typeof summarizePageInsights>;
+        source: string;
+      } | null = null;
+
+      const hasReadInsights = grantedNames.includes('read_insights');
+      if (hasReadInsights) {
+        const page = await this.resolvePageForMetaAccount(account.id);
+        if (page) {
+          try {
+            const pageMetrics = await this.metaApi.getPageInsights(accessToken, page.pageId, {
+              datePreset,
+              credentials,
+            });
+            pageInsights = {
+              pageId: page.pageId,
+              pageName: page.name,
+              summary: summarizePageInsights(pageMetrics),
+              source: 'GET /{page-id}/insights',
+            };
+          } catch (err) {
+            this.logger.warn(
+              { pageId: page.pageId, err: (err as Error).message },
+              'Page Insights fetch failed',
+            );
+          }
+        }
+      }
 
       return {
         available: true as const,
@@ -251,8 +326,12 @@ export class MetricsService {
         summary,
         daily,
         campaigns,
+        pageInsights,
         hasActivity: summary.impressions > 0 || summary.clicks > 0 || summary.spend > 0,
-        source: 'GET /act_{ad-account-id}/insights',
+        sources: {
+          ads: 'GET /act_{ad-account-id}/insights',
+          page: pageInsights ? 'GET /{page-id}/insights (read_insights)' : null,
+        },
       };
     } catch (err) {
       const raw = err instanceof Error ? err.message : String(err);
@@ -324,5 +403,18 @@ export class MetricsService {
       select,
     });
     return fallback ? mapAccount(fallback) : null;
+  }
+
+  private async resolvePageForMetaAccount(metaAccountDbId: string) {
+    const metaAccount = await this.prisma.metaAccount.findUnique({
+      where: { id: metaAccountDbId },
+      select: { facebookAccountId: true },
+    });
+    if (!metaAccount?.facebookAccountId) return null;
+    return this.prisma.facebookPage.findFirst({
+      where: { facebookAccountId: metaAccount.facebookAccountId },
+      orderBy: [{ isSelected: 'desc' }, { updatedAt: 'desc' }],
+      select: { pageId: true, name: true },
+    });
   }
 }
