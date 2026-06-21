@@ -117,8 +117,10 @@ async function request<T>(
         message === 'Bad Gateway' ||
         message === 'Request failed')
     ) {
+      const serverMsg = typeof raw === 'string' && raw !== 'Internal Server Error' ? raw : null;
       message =
-        'API server is not responding on port 4000. Stop dev servers, then run: pnpm dev:all (the API auto-frees port 4000 on start).';
+        serverMsg ??
+        'The API returned an error. Check server logs or retry in a moment.';
     }
     throw new ApiError(res.status, message);
   }

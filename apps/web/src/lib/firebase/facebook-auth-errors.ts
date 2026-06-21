@@ -13,10 +13,30 @@ const INVALID_OAUTH_TOKEN_PATTERN =
   /invalid oauth access token|error validating application|invalid access_token|malformed or has expired/i;
 
 function firebaseCredentialHint(): string {
+  if (typeof window === 'undefined') {
+    return (
+      'Check Firebase Console → Authentication → Facebook: App ID 1324758725691114 and App Secret must match Meta → Settings → Basic exactly.'
+    );
+  }
+  const { protocol, hostname, origin } = window.location;
+  const loginUrl = `${origin}/app/login`;
+  const domainSteps =
+    `Add "${hostname}" to Firebase → Authentication → Authorized domains. ` +
+    `In Meta → Facebook Login → Settings, add ${hostname}, meta-bulkads.firebaseapp.com, and ` +
+    `https://meta-bulkads.firebaseapp.com/__/auth/handler as a redirect URI. `;
+
+  if (protocol === 'https:') {
+    return (
+      `Firebase could not verify the Facebook token (App ID 1324758725691114). ` +
+      `Most often the App Secret in Firebase → Authentication → Facebook does not match Meta → Settings → Basic. ` +
+      domainSteps +
+      `If Meta Developer shows a rate limit, wait until it clears and retry at ${loginUrl}.`
+    );
+  }
+
   return (
-    'Check Firebase Console → Authentication → Facebook: App ID and App Secret must exactly match Meta → Settings → Basic. ' +
-    'In Meta → Facebook Login → Settings, add your ngrok domain and Firebase handler URL. ' +
-    'If using business permissions, add pages_read_engagement and ads_management to your Meta app and (recommended) create a Login for Business configuration.'
+    `Firebase could not verify the Facebook token. ${domainSteps}` +
+    `Use HTTPS for Facebook login: open ${loginUrl.replace(/^http:/, 'https:')} (not ${loginUrl}).`
   );
 }
 

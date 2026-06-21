@@ -2,8 +2,12 @@ import { Controller, Get, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import type { AuthUser } from '../../common/decorators/current-user.decorator';
-import type { MetaInsightsDatePreset } from '../meta/meta-api.service';
+import type { MetaInsightsDatePreset, MetaInsightsTimeRange } from '../meta/meta-api.service';
 import { IntelligenceService } from './intelligence.service';
+
+function resolveTimeRange(since?: string, until?: string): MetaInsightsTimeRange | undefined {
+  return since && until ? { since, until } : undefined;
+}
 
 @ApiTags('intelligence')
 @ApiBearerAuth()
@@ -16,8 +20,15 @@ export class IntelligenceController {
     @CurrentUser() user: AuthUser,
     @Query('metaAccountId') metaAccountId?: string,
     @Query('datePreset') datePreset?: MetaInsightsDatePreset,
+    @Query('since') since?: string,
+    @Query('until') until?: string,
   ) {
-    return this.intelligence.getBriefing(user, metaAccountId, datePreset ?? 'last_7d');
+    return this.intelligence.getBriefing(
+      user,
+      metaAccountId,
+      datePreset ?? 'last_7d',
+      resolveTimeRange(since, until),
+    );
   }
 
   @Get('growth')
@@ -25,8 +36,15 @@ export class IntelligenceController {
     @CurrentUser() user: AuthUser,
     @Query('metaAccountId') metaAccountId?: string,
     @Query('datePreset') datePreset?: MetaInsightsDatePreset,
+    @Query('since') since?: string,
+    @Query('until') until?: string,
   ) {
-    return this.intelligence.getGrowthHub(user, metaAccountId, datePreset ?? 'last_7d');
+    return this.intelligence.getGrowthHub(
+      user,
+      metaAccountId,
+      datePreset ?? 'last_7d',
+      resolveTimeRange(since, until),
+    );
   }
 
   @Get('audience')
@@ -34,8 +52,15 @@ export class IntelligenceController {
     @CurrentUser() user: AuthUser,
     @Query('metaAccountId') metaAccountId?: string,
     @Query('datePreset') datePreset?: MetaInsightsDatePreset,
+    @Query('since') since?: string,
+    @Query('until') until?: string,
   ) {
-    return this.intelligence.getAudienceIntelligence(user, metaAccountId, datePreset ?? 'last_7d');
+    return this.intelligence.getAudienceIntelligence(
+      user,
+      metaAccountId,
+      datePreset ?? 'last_7d',
+      resolveTimeRange(since, until),
+    );
   }
 
   @Get('creatives')
@@ -43,7 +68,14 @@ export class IntelligenceController {
     @CurrentUser() user: AuthUser,
     @Query('metaAccountId') metaAccountId?: string,
     @Query('datePreset') datePreset?: MetaInsightsDatePreset,
+    @Query('since') since?: string,
+    @Query('until') until?: string,
   ) {
-    return this.intelligence.getCreativeIntelligence(user, metaAccountId, datePreset ?? 'last_7d');
+    return this.intelligence.getCreativeIntelligence(
+      user,
+      metaAccountId,
+      datePreset ?? 'last_7d',
+      resolveTimeRange(since, until),
+    );
   }
 }

@@ -1,10 +1,40 @@
-export type DatePreset = 'last_7d' | 'last_14d' | 'last_30d';
+export type DatePreset =
+  | 'today'
+  | 'last_3d'
+  | 'last_7d'
+  | 'last_14d'
+  | 'last_15d'
+  | 'last_30d'
+  | 'custom';
 
-export const DATE_PRESETS: { value: DatePreset; label: string }[] = [
-  { value: 'last_7d', label: '7 days' },
-  { value: 'last_14d', label: '14 days' },
-  { value: 'last_30d', label: '30 days' },
+export type ApiDatePreset = Exclude<DatePreset, 'custom'> | 'last_14d';
+
+export const DATE_PRESETS: { value: DatePreset; label: string; apiPreset?: ApiDatePreset }[] = [
+  { value: 'today', label: 'Today', apiPreset: 'today' },
+  { value: 'last_3d', label: 'Last 3 Days', apiPreset: 'last_3d' },
+  { value: 'last_7d', label: '7 Days', apiPreset: 'last_7d' },
+  { value: 'last_15d', label: 'Last 15 Days', apiPreset: 'last_15d' },
+  { value: 'last_30d', label: 'Last 30 Days', apiPreset: 'last_30d' },
+  { value: 'custom', label: 'Custom Range' },
 ];
+
+export type DateFilterValue =
+  | { mode: 'preset'; preset: ApiDatePreset }
+  | { mode: 'custom'; since: string; until: string };
+
+export function toDateFilterQuery(filter: DateFilterValue): Record<string, string> {
+  if (filter.mode === 'custom') {
+    return { since: filter.since, until: filter.until };
+  }
+  return { datePreset: filter.preset };
+}
+
+export function presetToApiPreset(preset: DatePreset): ApiDatePreset {
+  const found = DATE_PRESETS.find((p) => p.value === preset);
+  if (found?.apiPreset) return found.apiPreset;
+  if (preset === 'last_14d') return 'last_14d';
+  return 'last_7d';
+}
 
 export type AiInsightImpact = 'high' | 'medium' | 'warning' | 'info';
 

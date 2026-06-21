@@ -398,6 +398,12 @@ export class FacebookAuthService {
       };
     }
 
+    const profileHint = {
+      name: identity.name,
+      email: identity.email,
+      pictureUrl: pictureUrl ?? undefined,
+    };
+
     await this.runStep('sync_meta_assets', async () => {
       try {
         const syncResult = await this.assetSync.syncAllAssets(
@@ -407,11 +413,8 @@ export class FacebookAuthService {
           metaAccessToken,
           expiresAt,
           identity.facebookUserId,
-          {
-            name: identity.name,
-            email: identity.email,
-            pictureUrl: pictureUrl ?? undefined,
-          },
+          profileHint,
+          { adAccountsOnly: true },
         );
         assetSync = {
           adAccountCount: syncResult.adAccountCount,
@@ -422,6 +425,33 @@ export class FacebookAuthService {
         };
         userMessage = syncResult.userMessage;
         logFacebookAuthStep('sync_meta_assets', { userId, ...assetSync });
+
+        // Pages / Instagram / Business Managers can take 30s+ — do not block login response.
+        void this.assetSync
+          .syncAllAssets(
+            organizationId,
+            userId!,
+            facebookAccount.id,
+            metaAccessToken,
+            expiresAt,
+            identity.facebookUserId,
+            profileHint,
+            { supplementaryOnly: true },
+          )
+          .then((bg) => {
+            logFacebookAuthStep('sync_meta_assets_background', {
+              userId,
+              pageCount: bg.pageCount,
+              instagramCount: bg.instagramCount,
+              businessCount: bg.businessCount,
+            });
+          })
+          .catch((err) => {
+            this.logger.warn(
+              { err: (err as Error).message, stack: (err as Error).stack, userId },
+              'Background Meta asset sync failed after Facebook login',
+            );
+          });
       } catch (err) {
         const msg = (err as Error).message;
         assetSync.warnings.push(msg);

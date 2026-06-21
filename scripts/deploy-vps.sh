@@ -75,6 +75,16 @@ if [[ ! -f .env ]]; then
   exit 1
 fi
 
+echo "==> Setting up HTTPS tunnel for Facebook Login..."
+chmod +x scripts/setup-https-tunnel.sh 2>/dev/null || true
+SERVER_IP="$SERVER_IP" bash scripts/setup-https-tunnel.sh
+
+TUNNEL_URL="$(cat .tunnel-url 2>/dev/null || true)"
+if [[ -n "$TUNNEL_URL" ]]; then
+  BASE_URL="$TUNNEL_URL"
+  echo "==> Using HTTPS base URL: $BASE_URL"
+fi
+
 echo "==> Stopping old stack..."
 docker compose -f docker-compose.prod.yml down 2>/dev/null || docker compose down 2>/dev/null || true
 
@@ -95,15 +105,21 @@ for i in $(seq 1 60); do
   fi
 done
 
-echo ""
 echo "=========================================="
 echo " DEPLOYMENT SUCCESSFUL"
 echo "=========================================="
-echo " Landing:   ${BASE_URL}/"
-echo " Dashboard: ${BASE_URL}/app"
-echo " Login:     ${BASE_URL}/app/login"
-echo " API:       ${BASE_URL}/api/v1"
-echo " Swagger:   ${BASE_URL}/api/docs"
-echo " Health:    ${BASE_URL}/api/v1/health"
+if [[ -n "${TUNNEL_URL:-}" ]]; then
+  echo " HTTPS Login: ${TUNNEL_URL}/app/login  (use this for Facebook)"
+fi
+echo " Landing:   http://${SERVER_IP}/"
+echo " Dashboard: http://${SERVER_IP}/app  (redirects to HTTPS for Facebook)"
+echo " Login:     http://${SERVER_IP}/app/login"
+echo " API:       http://${SERVER_IP}/api/v1"
+echo " Swagger:   http://${SERVER_IP}/api/docs"
+echo " Health:    http://${SERVER_IP}/api/v1/health"
+if [[ -f deploy/oauth-checklist.txt ]]; then
+  echo ""
+  echo " OAuth setup (required once): see deploy/oauth-checklist.txt"
+fi
 echo ""
 docker compose -f docker-compose.prod.yml ps

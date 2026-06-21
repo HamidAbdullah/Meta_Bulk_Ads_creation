@@ -12,7 +12,8 @@ import {
 } from 'lucide-react';
 import { useAccountFilter } from '@/hooks/use-account-filter';
 import { useGrowthHubQuery } from '@/hooks/use-intelligence-queries';
-import { formatCompact, formatSpend, type DatePreset } from '@/lib/intelligence-types';
+import { useDateFilter } from '@/hooks/use-date-filter';
+import { formatCompact, formatSpend } from '@/lib/intelligence-types';
 import { DatePresetPicker } from '@/components/intelligence/date-preset-picker';
 import { MetricTile, MetricGridSkeleton } from '@/components/intelligence/metric-grid';
 import { LazyLineChart } from '@/components/charts/lazy-charts';
@@ -25,10 +26,10 @@ import { useAuthStore } from '@/stores/auth-store';
 export default function GrowthIntelligencePage() {
   const token = useAuthStore((s) => s.accessToken);
   const { filterLabel } = useAccountFilter();
-  const [datePreset, setDatePreset] = useState<DatePreset>('last_7d');
+  const { datePreset, dateFilter, setDatePreset, setDateFilter } = useDateFilter();
   const { filterAccountId } = useAccountFilter();
 
-  const { data, isLoading, isFetching } = useGrowthHubQuery(token, filterAccountId, datePreset);
+  const { data, isLoading, isFetching } = useGrowthHubQuery(token, filterAccountId, dateFilter);
 
   return (
     <div className="space-y-6 sm:space-y-8">
@@ -40,7 +41,12 @@ export default function GrowthIntelligencePage() {
             {isFetching && !isLoading ? ' · Updating…' : ''}
           </p>
         </div>
-        <DatePresetPicker value={datePreset} onChange={setDatePreset} />
+        <DatePresetPicker
+          preset={datePreset}
+          onPresetChange={setDatePreset}
+          filter={dateFilter}
+          onFilterChange={setDateFilter}
+        />
       </div>
 
       {data && !data.available && (

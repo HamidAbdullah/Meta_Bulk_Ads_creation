@@ -55,6 +55,8 @@ export interface MetaInsightsRow {
   date_stop?: string;
   campaign_id?: string;
   campaign_name?: string;
+  ad_id?: string;
+  ad_name?: string;
   impressions?: string;
   clicks?: string;
   spend?: string;
@@ -84,11 +86,18 @@ export const META_PAGE_INSIGHTS_METRICS =
 export type MetaInsightsDatePreset =
   | 'today'
   | 'yesterday'
+  | 'last_3d'
   | 'last_7d'
   | 'last_14d'
+  | 'last_15d'
   | 'last_30d'
   | 'this_month'
   | 'last_month';
+
+export interface MetaInsightsTimeRange {
+  since: string;
+  until: string;
+}
 
 @Injectable()
 export class MetaApiService {
@@ -468,6 +477,7 @@ export class MetaApiService {
     adAccountId: string,
     options: {
       datePreset?: MetaInsightsDatePreset;
+      timeRange?: MetaInsightsTimeRange;
       timeIncrement?: number;
       credentials?: MetaAppCredentials;
     } = {},
@@ -479,9 +489,13 @@ export class MetaApiService {
     const accountId = adAccountId.startsWith('act_') ? adAccountId : `act_${adAccountId}`;
     const query: Record<string, string> = {
       fields: META_AD_INSIGHTS_FIELDS,
-      date_preset: datePreset,
       limit: '500',
     };
+    if (options.timeRange) {
+      query.time_range = JSON.stringify(options.timeRange);
+    } else {
+      query.date_preset = datePreset;
+    }
     if (options.timeIncrement != null) {
       query.time_increment = String(options.timeIncrement);
     }
@@ -494,6 +508,86 @@ export class MetaApiService {
     return data.data ?? [];
   }
 
+  async getAdLevelInsights(
+    accessToken: string,
+    adAccountId: string,
+    options: {
+      datePreset?: MetaInsightsDatePreset;
+      timeRange?: MetaInsightsTimeRange;
+      limit?: number;
+      credentials?: MetaAppCredentials;
+    } = {},
+  ): Promise<MetaInsightsRow[]> {
+    const datePreset = options.datePreset ?? 'last_7d';
+    if (isMockMeta()) {
+      return [
+        {
+          campaign_name: 'Demo Campaign',
+          impressions: '5000',
+          clicks: '120',
+          spend: '45.00',
+          ctr: '2.4',
+          cpc: '0.38',
+          cpm: '9.00',
+          frequency: '1.8',
+        },
+      ];
+    }
+    const accountId = adAccountId.startsWith('act_') ? adAccountId : `act_${adAccountId}`;
+    const query: Record<string, string> = {
+      fields:
+        'ad_id,ad_name,campaign_id,campaign_name,impressions,clicks,spend,reach,ctr,cpc,cpm,frequency,inline_link_clicks',
+      level: 'ad',
+      limit: String(options.limit ?? 500),
+    };
+    if (options.timeRange) {
+      query.time_range = JSON.stringify(options.timeRange);
+    } else {
+      query.date_preset = datePreset;
+    }
+    const data = await this.graphGet<{ data: MetaInsightsRow[] }>(
+      accessToken,
+      `${accountId}/insights`,
+      query,
+      options.credentials,
+    );
+    return data.data ?? [];
+  }
+
+  async updateCampaign(
+    accessToken: string,
+    campaignId: string,
+    params: { name?: string; status?: 'ACTIVE' | 'PAUSED'; dailyBudget?: number },
+  ): Promise<{ success: boolean }> {
+    if (isMockMeta()) return { success: true };
+    const body: Record<string, string> = {};
+    if (params.name) body.name = params.name;
+    if (params.status) body.status = params.status;
+    if (params.dailyBudget != null) body.daily_budget = String(params.dailyBudget);
+    await this.graphPost(accessToken, campaignId, body);
+    return { success: true };
+  }
+
+  async updateAdSet(
+    accessToken: string,
+    adSetId: string,
+    params: {
+      name?: string;
+      status?: 'ACTIVE' | 'PAUSED';
+      dailyBudget?: number;
+      lifetimeBudget?: number;
+    },
+  ): Promise<{ success: boolean }> {
+    if (isMockMeta()) return { success: true };
+    const body: Record<string, string> = {};
+    if (params.name) body.name = params.name;
+    if (params.status) body.status = params.status;
+    if (params.dailyBudget != null) body.daily_budget = String(params.dailyBudget);
+    if (params.lifetimeBudget != null) body.lifetime_budget = String(params.lifetimeBudget);
+    await this.graphPost(accessToken, adSetId, body);
+    return { success: true };
+  }
+
   /**
    * Campaign-level insights for the ad account (requires ads_read or ads_management).
    */
@@ -502,6 +596,7 @@ export class MetaApiService {
     adAccountId: string,
     options: {
       datePreset?: MetaInsightsDatePreset;
+      timeRange?: MetaInsightsTimeRange;
       limit?: number;
       credentials?: MetaAppCredentials;
     } = {},
@@ -530,15 +625,20 @@ export class MetaApiService {
       ];
     }
     const accountId = adAccountId.startsWith('act_') ? adAccountId : `act_${adAccountId}`;
+    const query: Record<string, string> = {
+      fields: 'campaign_id,campaign_name,impressions,clicks,spend,reach,ctr,cpc,cpm,frequency,inline_link_clicks',
+      level: 'campaign',
+      limit: String(options.limit ?? 25),
+    };
+    if (options.timeRange) {
+      query.time_range = JSON.stringify(options.timeRange);
+    } else {
+      query.date_preset = datePreset;
+    }
     const data = await this.graphGet<{ data: MetaInsightsRow[] }>(
       accessToken,
       `${accountId}/insights`,
-      {
-        fields: 'campaign_id,campaign_name,impressions,clicks,spend,reach,ctr,cpc,cpm,frequency,inline_link_clicks',
-        level: 'campaign',
-        date_preset: datePreset,
-        limit: String(options.limit ?? 25),
-      },
+      query,
       options.credentials,
     );
     return data.data ?? [];
@@ -1065,8 +1165,9 @@ export class MetaApiService {
     );
   }
 
-  private async request<T>(url: string): Promise<T> {
+  private async request<T>(url: string, meta?: { method?: string; path?: string }): Promise<T> {
     await this.rateLimit();
+    const startedAt = Date.now();
     return withExponentialRetry(
       async () => {
         const res = await fetch(url);
@@ -1076,6 +1177,10 @@ export class MetaApiService {
           (err as { code?: number }).code = res.status;
           throw err;
         }
+        this.logger.debug(
+          { path: meta?.path, durationMs: Date.now() - startedAt, status: res.status },
+          'Meta API GET',
+        );
         return json as T;
       },
       { retryOn: (e) => isRateLimitError(e) || isNetworkError(e) },

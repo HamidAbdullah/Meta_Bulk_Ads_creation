@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Controller,
   Post,
+  Patch,
   Param,
   Body,
   Req,
@@ -14,6 +15,7 @@ import { memoryStorage } from 'multer';
 import { ApiTags, ApiBearerAuth, ApiConsumes, ApiOperation } from '@nestjs/swagger';
 import { UploadService } from './upload.service';
 import { LaunchJobDto } from './dto/launch-job.dto';
+import { SaveDraftCheckpointDto } from './dto/save-draft-checkpoint.dto';
 import { CurrentUser, AuthUser } from '../../common/decorators/current-user.decorator';
 import { RequirePermissions } from '../../common/decorators/permissions.decorator';
 import { PERMISSIONS } from '@bulk-ads/shared';
@@ -57,5 +59,16 @@ export class UploadController {
     @Body() dto: LaunchJobDto,
   ) {
     return this.uploadService.launch(jobId, user, dto);
+  }
+
+  @Patch('jobs/:jobId/checkpoint')
+  @RequirePermissions(PERMISSIONS.JOBS_WRITE)
+  @ApiOperation({ summary: 'Save draft checkpoint for resume/recovery' })
+  saveCheckpoint(
+    @CurrentUser() user: AuthUser,
+    @Param('jobId') jobId: string,
+    @Body() dto: SaveDraftCheckpointDto,
+  ) {
+    return this.uploadService.saveDraftCheckpoint(jobId, user, dto.checkpoint);
   }
 }

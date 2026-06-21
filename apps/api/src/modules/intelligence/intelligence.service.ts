@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { AuthUser } from '../../common/decorators/current-user.decorator';
-import type { MetaInsightsDatePreset } from '../meta/meta-api.service';
+import type { MetaInsightsDatePreset, MetaInsightsTimeRange } from '../meta/meta-api.service';
 import { MetricsService } from '../metrics/metrics.service';
 import { AiRecommendationService } from './ai/ai-recommendation.service';
 import type { AiInsightItem } from './ai/ai-provider.interface';
@@ -37,8 +37,9 @@ export class IntelligenceService {
     user: AuthUser,
     metaAccountId?: string,
     datePreset: MetaInsightsDatePreset = 'last_7d',
+    timeRange?: MetaInsightsTimeRange,
   ) {
-    const insights = await this.metrics.getAdInsights(user, metaAccountId, datePreset);
+    const insights = await this.metrics.getAdInsights(user, metaAccountId, datePreset, timeRange);
     if (!insights.available) {
       return {
         available: false as const,
@@ -74,8 +75,9 @@ export class IntelligenceService {
     user: AuthUser,
     metaAccountId?: string,
     datePreset: MetaInsightsDatePreset = 'last_7d',
+    timeRange?: MetaInsightsTimeRange,
   ) {
-    const insights = await this.metrics.getAdInsights(user, metaAccountId, datePreset);
+    const insights = await this.metrics.getAdInsights(user, metaAccountId, datePreset, timeRange);
     if (!insights.available) {
       return {
         ...insights,
@@ -144,8 +146,9 @@ export class IntelligenceService {
     user: AuthUser,
     metaAccountId?: string,
     datePreset: MetaInsightsDatePreset = 'last_7d',
+    timeRange?: MetaInsightsTimeRange,
   ) {
-    const insights = await this.metrics.getAdInsights(user, metaAccountId, datePreset);
+    const insights = await this.metrics.getAdInsights(user, metaAccountId, datePreset, timeRange);
     if (!insights.available) {
       return {
         ...insights,
@@ -222,8 +225,9 @@ export class IntelligenceService {
     user: AuthUser,
     metaAccountId?: string,
     datePreset: MetaInsightsDatePreset = 'last_7d',
+    timeRange?: MetaInsightsTimeRange,
   ) {
-    const insights = await this.metrics.getAdInsights(user, metaAccountId, datePreset);
+    const insights = await this.metrics.getAdInsights(user, metaAccountId, datePreset, timeRange);
     if (!insights.available) {
       return {
         ...insights,

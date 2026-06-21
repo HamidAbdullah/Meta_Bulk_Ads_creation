@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { metaAuthMessageFromGraph, META_LOGIN_REQUIRED_SCOPES } from '@bulk-ads/shared';
 import { PrismaService } from '../../prisma/prisma.service';
-import { MetaApiService, type MetaInsightsDatePreset } from '../meta/meta-api.service';
+import { MetaApiService, type MetaInsightsDatePreset, type MetaInsightsTimeRange } from '../meta/meta-api.service';
 import { MetaService } from '../meta/meta.service';
 import { MetaAppCredentialsService } from '../meta/meta-app-credentials.service';
 import type { AuthUser } from '../../common/decorators/current-user.decorator';
@@ -75,7 +75,12 @@ export class MetricsService {
     private metaAppCredentials: MetaAppCredentialsService,
   ) {}
 
-  async getDashboard(user: AuthUser, metaAccountId?: string) {
+  async getDashboard(
+    user: AuthUser,
+    metaAccountId?: string,
+    datePreset: MetaInsightsDatePreset = 'last_30d',
+    timeRange?: MetaInsightsTimeRange,
+  ) {
     const orgId = user.orgId;
     const where: Record<string, unknown> = { organizationId: orgId };
     if (metaAccountId) where.metaAccountId = metaAccountId;
@@ -149,11 +154,26 @@ export class MetricsService {
     const totalAds = (adsSum._sum.totalCreatives ?? 0) || 1;
     const successRate = Math.round((created / totalAds) * 100);
 
-    const thirtyDaysAgo = new Date();
-    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+    const rangeStart = timeRange
+      ? new Date(timeRange.since)
+      : (() => {
+          const d = new Date();
+          const days =
+            datePreset === 'last_30d' || datePreset === 'last_month'
+              ? 30
+              : datePreset === 'last_15d' || datePreset === 'last_14d'
+                ? 15
+                : datePreset === 'last_3d'
+                  ? 3
+                  : datePreset === 'today' || datePreset === 'yesterday'
+                    ? 1
+                    : 7;
+          d.setDate(d.getDate() - days);
+          return d;
+        })();
 
     const jobs = await this.prisma.uploadJob.findMany({
-      where: { ...where, createdAt: { gte: thirtyDaysAgo } },
+      where: { ...where, createdAt: { gte: rangeStart } },
       select: { createdAt: true, createdAds: true, failedAds: true, status: true },
     });
 
@@ -192,7 +212,7 @@ export class MetricsService {
       connectedAccounts,
       adAccounts,
       metaConnected: activeFacebookConnections > 0,
-      charts: { dailyUploads },
+      charts: { dailyUploads, datePreset, timeRange: timeRange ?? null },
       recentActivity: recentJobs,
     };
   }
@@ -201,6 +221,7 @@ export class MetricsService {
     user: AuthUser,
     metaAccountDbId?: string,
     datePreset: MetaInsightsDatePreset = 'last_7d',
+    timeRange?: MetaInsightsTimeRange,
   ) {
     const account = await this.resolveMetaAccount(user.orgId, metaAccountDbId);
     if (!account) {
@@ -252,11 +273,13 @@ export class MetricsService {
       const [dailyRows, campaignRows] = await Promise.all([
         this.metaApi.getAdAccountInsights(accessToken, account.metaAccountId, {
           datePreset,
+          timeRange,
           timeIncrement: 1,
           credentials,
         }),
         this.metaApi.getAdAccountCampaignInsights(accessToken, account.metaAccountId, {
           datePreset,
+          timeRange,
           limit: 25,
           credentials,
         }),
@@ -416,5 +439,59 @@ export class MetricsService {
       orderBy: [{ isSelected: 'desc' }, { updatedAt: 'desc' }],
       select: { pageId: true, name: true },
     });
+  }
+
+  async getUploadMetrics(user: AuthUser, metaAccountId?: string) {
+    const where: Record<string, unknown> = { organizationId: user.orgId };
+    if (metaAccountId) where.metaAccountId = metaAccountId;
+
+    const [byStatus, recentFailures, avgDuration] = await Promise.all([
+      this.prisma.uploadJob.groupBy({
+        by: ['status'],
+        where,
+        _count: { id: true },
+        _sum: { createdAds: true, failedAds: true, totalCreatives: true },
+      }),
+      this.prisma.jobLog.findMany({
+        where: {
+          level: 'ERROR',
+          uploadJob: where,
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 20,
+        select: {
+          id: true,
+          message: true,
+          category: true,
+          createdAt: true,
+          uploadJobId: true,
+        },
+      }),
+      this.prisma.uploadJob.findMany({
+        where: { ...where, completedAt: { not: null }, startedAt: { not: null } },
+        select: { startedAt: true, completedAt: true, totalCreatives: true },
+        take: 100,
+        orderBy: { completedAt: 'desc' },
+      }),
+    ]);
+
+    const durations = avgDuration
+      .map((j) =>
+        j.startedAt && j.completedAt
+          ? (j.completedAt.getTime() - j.startedAt.getTime()) / Math.max(j.totalCreatives, 1)
+          : 0,
+      )
+      .filter((d) => d > 0);
+
+    const avgMsPerCreative =
+      durations.length > 0 ? Math.round(durations.reduce((a, b) => a + b, 0) / durations.length) : 0;
+
+    return {
+      byStatus,
+      recentFailures,
+      avgMsPerCreative,
+      queueMode: process.env.SYNC_QUEUE === 'true' ? 'sync' : 'bull',
+      storageProvider: process.env.STORAGE_PROVIDER ?? 'local',
+    };
   }
 }

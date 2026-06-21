@@ -33,6 +33,13 @@ export class JobsController {
     return this.jobsService.findAll(user, { status, page, limit, metaAccountId, search });
   }
 
+  @Get('drafts/list')
+  @RequirePermissions(PERMISSIONS.JOBS_READ)
+  @ApiOperation({ summary: 'List resumable draft/failed jobs' })
+  listDrafts(@CurrentUser() user: AuthUser, @Query('metaAccountId') metaAccountId?: string) {
+    return this.jobsService.listDrafts(user, metaAccountId);
+  }
+
   @Get(':id')
   @RequirePermissions(PERMISSIONS.JOBS_READ)
   findOne(@CurrentUser() user: AuthUser, @Param('id') id: string) {
@@ -49,6 +56,13 @@ export class JobsController {
   @RequirePermissions(PERMISSIONS.JOBS_RETRY)
   retry(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.jobsService.retry(id, user);
+  }
+
+  @Post(':id/resume')
+  @RequirePermissions(PERMISSIONS.JOBS_WRITE)
+  @ApiOperation({ summary: 'Resume upload from last checkpoint (idempotent)' })
+  resume(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.jobsService.resume(id, user);
   }
 
   @Get(':id/logs')

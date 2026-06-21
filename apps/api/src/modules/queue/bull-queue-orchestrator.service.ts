@@ -4,6 +4,7 @@ import { Queue } from 'bullmq';
 import { QUEUE_NAMES } from '@bulk-ads/shared';
 import { PrismaService } from '../../prisma/prisma.service';
 import { JobStatus } from '@prisma/client';
+import { JobLogService } from '../jobs/job-log.service';
 
 @Injectable()
 export class BullQueueOrchestratorService {
@@ -11,6 +12,7 @@ export class BullQueueOrchestratorService {
 
   constructor(
     private prisma: PrismaService,
+    private jobLog: JobLogService,
     @InjectQueue(QUEUE_NAMES.ASSET_UPLOAD) private assetQueue: Queue,
     @InjectQueue(QUEUE_NAMES.RETRY) private retryQueue: Queue,
   ) {}
@@ -20,6 +22,18 @@ export class BullQueueOrchestratorService {
       where: { uploadJobId: jobId },
       select: { id: true },
     });
+
+    if (groups.length === 0) {
+      await this.prisma.uploadJob.update({
+        where: { id: jobId },
+        data: {
+          status: JobStatus.FAILED,
+          lastError: 'No creative groups to process',
+          completedAt: new Date(),
+        },
+      });
+      throw new Error('No creative groups to process');
+    }
 
     await this.prisma.uploadJob.update({
       where: { id: jobId },
@@ -38,7 +52,12 @@ export class BullQueueOrchestratorService {
       );
     }
 
-    this.logger.log(`Queued ${groups.length} creative groups for job ${jobId}`);
+    await this.jobLog.log(jobId, `Queued ${groups.length} creative groups`, {
+      category: 'queue',
+      metadata: { queue: QUEUE_NAMES.ASSET_UPLOAD, count: groups.length },
+    });
+
+    this.logger.log({ jobId, count: groups.length }, 'Queued creative groups for processing');
   }
 
   async cancelJob(jobId: string) {
@@ -51,13 +70,22 @@ export class BullQueueOrchestratorService {
       include: { creativeGroup: true },
     });
 
+    if (!failed.length) {
+      throw new Error('No failed ads to retry');
+    }
+
     for (const ad of failed) {
       await this.retryQueue.add('retry-ad', { jobId, creativeGroupId: ad.creativeGroupId });
     }
 
     await this.prisma.uploadJob.update({
       where: { id: jobId },
-      data: { status: JobStatus.PROCESSING },
+      data: { status: JobStatus.PROCESSING, failedAds: 0 },
+    });
+
+    await this.jobLog.log(jobId, `Retry queued for ${failed.length} failed creatives`, {
+      category: 'retry',
+      metadata: { count: failed.length },
     });
   }
 }

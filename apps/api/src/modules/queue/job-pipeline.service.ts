@@ -45,23 +45,25 @@ export class JobPipelineService {
 
     const accessToken = await this.metaService.getAccessToken(uploadJob.metaAccountId);
 
-    for (const asset of group.assets) {
-      await this.prisma.asset.update({ where: { id: asset.id }, data: { uploadStatus: 'UPLOADING' } });
-      const buffer = await this.storage.readFile(
-        uploadJob.storagePath!,
-        asset.localPath ?? `${asset.type}/${asset.filename}`,
-      );
-      const result = await this.metaApi.uploadImage(
-        accessToken,
-        uploadJob.metaAccount.metaAccountId,
-        buffer,
-        asset.filename,
-      );
-      await this.prisma.asset.update({
-        where: { id: asset.id },
-        data: { uploadStatus: 'UPLOADED', metaImageHash: result.hash },
-      });
-    }
+    await Promise.all(
+      group.assets.map(async (asset) => {
+        await this.prisma.asset.update({ where: { id: asset.id }, data: { uploadStatus: 'UPLOADING' } });
+        const buffer = await this.storage.readFile(
+          uploadJob.storagePath!,
+          asset.localPath ?? `${asset.type}/${asset.filename}`,
+        );
+        const result = await this.metaApi.uploadImage(
+          accessToken,
+          uploadJob.metaAccount.metaAccountId,
+          buffer,
+          asset.filename,
+        );
+        await this.prisma.asset.update({
+          where: { id: asset.id },
+          data: { uploadStatus: 'UPLOADED', metaImageHash: result.hash },
+        });
+      }),
+    );
   }
 
   private async createCreative(jobId: string, creativeGroupId: string) {

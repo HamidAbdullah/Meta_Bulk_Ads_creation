@@ -55,6 +55,19 @@ export default function UploadJobPage() {
       router.replace('/upload-job');
     }
   }, [searchParams, router]);
+
+  useEffect(() => {
+    if (!w.jobId || !token) return;
+    const wizardState = {
+      step: w.step,
+      metaAccountId: w.metaAccountId,
+      campaignId: w.campaignId,
+      adSetId: w.adSetId,
+      name: w.name,
+      publishStatus: w.publishStatus,
+    };
+    void api.patch(`/upload/jobs/${w.jobId}/checkpoint`, { checkpoint: { wizardState } }, token).catch(() => {});
+  }, [w.jobId, w.step, w.metaAccountId, w.campaignId, w.adSetId, w.name, w.publishStatus, token]);
   const [files, setFiles] = useState<FileList | null>(null);
   const [formError, setFormError] = useState('');
   const [syncError, setSyncError] = useState('');

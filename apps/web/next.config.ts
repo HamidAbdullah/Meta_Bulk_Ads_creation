@@ -67,6 +67,8 @@ const nextConfig: NextConfig = {
     ];
   },
   experimental: {
+    // Facebook login syncs Meta assets via /api/v1 rewrite; default 30s proxy timeout causes 500s.
+    proxyTimeout: 120_000,
     serverActions: {
       bodySizeLimit: '500mb',
     },

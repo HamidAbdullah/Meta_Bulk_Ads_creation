@@ -6,9 +6,10 @@ export const queryKeys = {
   campaigns: (accountId: string | null) => ['campaigns', accountId ?? 'all'] as const,
   jobs: (accountId: string | null, page: number, status?: string, search?: string) =>
     ['jobs', accountId ?? 'all', page, status ?? 'all', search ?? ''] as const,
-  creatives: (accountId: string | null, page: number) =>
-    ['creatives', accountId ?? 'all', page] as const,
-  dashboard: (accountId: string | null) => ['dashboard', accountId ?? 'all'] as const,
+  creatives: (accountId: string | null, page: number, segments = 'all', dateKey = 'last_7d') =>
+    ['creatives', accountId ?? 'all', page, segments, dateKey] as const,
+  dashboard: (accountId: string | null, dateKey = 'last_7d') =>
+    ['dashboard', accountId ?? 'all', dateKey] as const,
   adInsights: (accountId: string | null, datePreset: string) =>
     ['ad-insights', accountId ?? 'all', datePreset] as const,
   briefing: (accountId: string | null, datePreset: string) =>

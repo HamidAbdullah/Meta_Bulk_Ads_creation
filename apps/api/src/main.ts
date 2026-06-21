@@ -15,6 +15,7 @@ import {
   assertProductionDatabaseConfig,
 } from './config/database.config';
 import { PrismaService } from './prisma/prisma.service';
+import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 
 async function bootstrap() {
   assertSystemTokenNotAllowedInProduction();
@@ -37,6 +38,7 @@ async function bootstrap() {
       transform: true,
     }),
   );
+  app.useGlobalFilters(new AllExceptionsFilter());
   app.setGlobalPrefix('api/v1');
 
   const config = new DocumentBuilder()

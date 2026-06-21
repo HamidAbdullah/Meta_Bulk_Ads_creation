@@ -167,6 +167,68 @@ export class JobsService {
     });
   }
 
+  async listDrafts(user: AuthUser, metaAccountId?: string) {
+    const where: Record<string, unknown> = {
+      organizationId: user.orgId,
+      status: { in: [JobStatus.PENDING, JobStatus.FAILED, JobStatus.PARTIALLY_FAILED, JobStatus.VALIDATION_FAILED] },
+    };
+    if (metaAccountId) where.metaAccountId = metaAccountId;
+
+    return this.prisma.uploadJob.findMany({
+      where,
+      orderBy: { updatedAt: 'desc' },
+      take: 50,
+      select: {
+        id: true,
+        name: true,
+        status: true,
+        lastError: true,
+        draftCheckpoint: true,
+        wizardState: true,
+        totalCreatives: true,
+        storagePath: true,
+        validationReport: true,
+        updatedAt: true,
+        createdAt: true,
+      },
+    });
+  }
+
+  async resume(id: string, user: AuthUser) {
+    const job = await this.findOne(id, user);
+    if (!job.storagePath || !job.validationReport) {
+      throw new BadRequestException('Draft is missing uploads or validation. Re-run validation first.');
+    }
+    if (job.status === JobStatus.PROCESSING || job.status === JobStatus.QUEUED) {
+      throw new BadRequestException('Job is already processing');
+    }
+
+    const report = job.validationReport as { valid?: boolean };
+    if (!report.valid) {
+      throw new BadRequestException('Validation must pass before resume');
+    }
+
+    await this.prisma.uploadJob.update({
+      where: { id },
+      data: {
+        status: JobStatus.QUEUED,
+        createdAds: 0,
+        failedAds: 0,
+        lastError: null,
+        draftCheckpoint: {
+          ...(typeof job.draftCheckpoint === 'object' && job.draftCheckpoint !== null
+            ? (job.draftCheckpoint as Record<string, unknown>)
+            : {}),
+          step: 'resumed',
+          resumedAt: new Date().toISOString(),
+        },
+      },
+    });
+
+    await this.queueOrchestrator.startJob(id);
+    return this.findOne(id, user);
+  }
+
   toProgress(job: Parameters<typeof toJobProgress>[0]) {
     return toJobProgress(job);
   }

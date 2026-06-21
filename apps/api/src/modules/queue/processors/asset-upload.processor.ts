@@ -1,22 +1,24 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
 import { Logger } from '@nestjs/common';
-import { QUEUE_NAMES } from '@bulk-ads/shared';
+import { InjectQueue } from '@nestjs/bullmq';
+import { Queue } from 'bullmq';
+import { QUEUE_NAMES, parseMetaApiError } from '@bulk-ads/shared';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { StorageService } from '../../storage/storage.service';
 import { MetaApiService } from '../../meta/meta-api.service';
 import { MetaService } from '../../meta/meta.service';
-import { InjectQueue } from '@nestjs/bullmq';
-import { Queue } from 'bullmq';
 import { JobProgressGateway } from '../../websocket/job-progress.gateway';
 import { JobsService } from '../../jobs/jobs.service';
+import { JobCompletionService } from '../job-completion.service';
+import { JobLogService } from '../../jobs/job-log.service';
 
 interface AssetUploadPayload {
   jobId: string;
   creativeGroupId: string;
 }
 
-@Processor(QUEUE_NAMES.ASSET_UPLOAD, { concurrency: 10 })
+@Processor(QUEUE_NAMES.ASSET_UPLOAD, { concurrency: 20 })
 export class AssetUploadProcessor extends WorkerHost {
   private readonly logger = new Logger(AssetUploadProcessor.name);
 
@@ -28,15 +30,22 @@ export class AssetUploadProcessor extends WorkerHost {
     @InjectQueue(QUEUE_NAMES.CREATIVE) private creativeQueue: Queue,
     private progressGateway: JobProgressGateway,
     private jobsService: JobsService,
+    private jobCompletion: JobCompletionService,
+    private jobLog: JobLogService,
   ) {
     super();
   }
 
   async process(job: Job<AssetUploadPayload>) {
     const { jobId, creativeGroupId } = job.data;
+    const startedAt = Date.now();
+
     const uploadJob = await this.prisma.uploadJob.findUnique({
       where: { id: jobId },
-      include: { metaAccount: true, creativeGroups: { where: { id: creativeGroupId }, include: { assets: true } } },
+      include: {
+        metaAccount: true,
+        creativeGroups: { where: { id: creativeGroupId }, include: { assets: true } },
+      },
     });
     if (!uploadJob || uploadJob.status === 'CANCELLED') return;
 
@@ -45,13 +54,13 @@ export class AssetUploadProcessor extends WorkerHost {
 
     const accessToken = await this.metaService.getAccessToken(uploadJob.metaAccountId);
 
-    for (const asset of group.assets) {
-      await this.prisma.asset.update({
-        where: { id: asset.id },
-        data: { uploadStatus: 'UPLOADING' },
-      });
+    await Promise.all(
+      group.assets.map(async (asset) => {
+        await this.prisma.asset.update({
+          where: { id: asset.id },
+          data: { uploadStatus: 'UPLOADING' },
+        });
 
-      try {
         const buffer = await this.storage.readFile(
           uploadJob.storagePath!,
           asset.localPath ?? `${asset.type}/${asset.filename}`,
@@ -66,14 +75,13 @@ export class AssetUploadProcessor extends WorkerHost {
           where: { id: asset.id },
           data: { uploadStatus: 'UPLOADED', metaImageHash: result.hash },
         });
-      } catch (error) {
-        await this.prisma.asset.update({
-          where: { id: asset.id },
-          data: { uploadStatus: 'FAILED', errorMessage: String(error) },
-        });
-        throw error;
-      }
-    }
+      }),
+    );
+
+    await this.jobLog.log(jobId, `Assets uploaded for creative ${group.index}`, {
+      category: 'asset_upload',
+      metadata: { creativeGroupId, durationMs: Date.now() - startedAt },
+    });
 
     await this.creativeQueue.add('create-creative', { jobId, creativeGroupId });
   }
@@ -83,31 +91,18 @@ export class AssetUploadProcessor extends WorkerHost {
   }
 
   async onFailed(job: Job<AssetUploadPayload>, error: Error) {
-    this.logger.error({ jobId: job.data.jobId, error: error.message });
-    await this.handleFailure(job.data.jobId, job.data.creativeGroupId, 'ASSET_UPLOAD', error);
+    const friendly = parseMetaApiError(error);
+    const message = friendly.fix
+      ? `${friendly.title}: ${friendly.message} — ${friendly.fix}`
+      : error.message;
+    this.logger.error({ jobId: job.data.jobId, error: message });
+    await this.jobCompletion.recordFailure(
+      job.data.jobId,
+      job.data.creativeGroupId,
+      'ASSET_UPLOAD',
+      new Error(message),
+    );
     await this.emitProgress(job.data.jobId);
-  }
-
-  private async handleFailure(
-    jobId: string,
-    creativeGroupId: string,
-    category: string,
-    error: Error,
-  ) {
-    await this.prisma.metaAd.upsert({
-      where: { creativeGroupId },
-      update: { status: 'FAILED', errorMessage: error.message, errorCategory: category as never },
-      create: {
-        creativeGroupId,
-        status: 'FAILED',
-        errorMessage: error.message,
-        errorCategory: category as never,
-      },
-    });
-    await this.prisma.uploadJob.update({
-      where: { id: jobId },
-      data: { failedAds: { increment: 1 } },
-    });
   }
 
   private async emitProgress(jobId: string) {

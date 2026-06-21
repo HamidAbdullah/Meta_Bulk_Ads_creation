@@ -170,6 +170,81 @@ export class CampaignsService {
     return this.metaApi.getPixels(token, account.metaAccountId);
   }
 
+  async updateCampaign(user: AuthUser, campaignId: string, dto: { name?: string; status?: 'ACTIVE' | 'PAUSED'; dailyBudget?: number }) {
+    const campaign = await this.prisma.campaign.findFirst({
+      where: { id: campaignId, organizationId: user.orgId },
+      include: { metaAccount: true },
+    });
+    if (!campaign) throw new NotFoundException('Campaign not found');
+
+    const token = await this.metaService.getAccessToken(campaign.metaAccountId);
+    try {
+      await this.metaApi.updateCampaign(token, campaign.metaCampaignId, {
+        name: dto.name,
+        status: dto.status,
+        dailyBudget: dto.dailyBudget != null ? Math.round(dto.dailyBudget * 100) : undefined,
+      });
+    } catch (err) {
+      const friendly = parseMetaApiError(err as Error);
+      throw new BadRequestException(
+        friendly.fix ? `${friendly.message} — ${friendly.fix}` : friendly.message,
+      );
+    }
+
+    return this.prisma.campaign.update({
+      where: { id: campaignId },
+      data: {
+        ...(dto.name ? { name: dto.name } : {}),
+        ...(dto.status ? { status: dto.status } : {}),
+        syncedAt: new Date(),
+      },
+    });
+  }
+
+  async updateAdSet(
+    user: AuthUser,
+    adSetId: string,
+    dto: {
+      name?: string;
+      status?: 'ACTIVE' | 'PAUSED';
+      budgetAmount?: number;
+      budgetType?: 'DAILY' | 'LIFETIME';
+    },
+  ) {
+    const adSet = await this.prisma.adSet.findFirst({
+      where: { id: adSetId, campaign: { organizationId: user.orgId } },
+      include: { campaign: { include: { metaAccount: true } } },
+    });
+    if (!adSet) throw new NotFoundException('Ad set not found');
+
+    const token = await this.metaService.getAccessToken(adSet.campaign.metaAccountId);
+    const budgetCents = dto.budgetAmount != null ? Math.round(dto.budgetAmount * 100) : undefined;
+
+    try {
+      await this.metaApi.updateAdSet(token, adSet.metaAdSetId, {
+        name: dto.name,
+        status: dto.status,
+        dailyBudget: dto.budgetType === 'DAILY' ? budgetCents : undefined,
+        lifetimeBudget: dto.budgetType === 'LIFETIME' ? budgetCents : undefined,
+      });
+    } catch (err) {
+      const friendly = parseMetaApiError(err as Error);
+      throw new BadRequestException(
+        friendly.fix ? `${friendly.message} — ${friendly.fix}` : friendly.message,
+      );
+    }
+
+    return this.prisma.adSet.update({
+      where: { id: adSetId },
+      data: {
+        ...(dto.name ? { name: dto.name } : {}),
+        ...(dto.status ? { status: dto.status } : {}),
+        ...(budgetCents != null ? { budgetAmount: budgetCents, budgetType: dto.budgetType } : {}),
+        syncedAt: new Date(),
+      },
+    });
+  }
+
   private buildTargeting(config?: Record<string, unknown>): Record<string, unknown> {
     const geo = (config?.locations as string[]) ?? ['US'];
     const ageMin = (config?.ageMin as number) ?? 18;
