@@ -1,8 +1,12 @@
+import { isMetaAccountDbId } from '@/lib/meta-account-id';
+
 /** Centralized React Query keys — include account filter for cache isolation */
 
 export const queryKeys = {
   metaAccounts: () => ['meta-accounts'] as const,
   metaStatus: () => ['meta-status'] as const,
+  metaPages: (accountId: string | null) => ['meta-pages', accountId ?? 'none'] as const,
+  metaInstagram: (accountId: string | null) => ['meta-instagram', accountId ?? 'none'] as const,
   campaigns: (accountId: string | null) => ['campaigns', accountId ?? 'all'] as const,
   jobs: (accountId: string | null, page: number, status?: string, search?: string) =>
     ['jobs', accountId ?? 'all', page, status ?? 'all', search ?? ''] as const,
@@ -22,13 +26,26 @@ export const queryKeys = {
     ['creative-intel', accountId ?? 'all', datePreset] as const,
 };
 
+/** Only attach metaAccountId when it is the MetaAccount database UUID. */
+export function resolveMetaAccountQueryId(accountId: string | null): string | null {
+  if (!accountId) return null;
+  if (!isMetaAccountDbId(accountId)) {
+    if (typeof console !== 'undefined') {
+      console.warn('[query] Skipping invalid metaAccountId query param (expected UUID):', accountId);
+    }
+    return null;
+  }
+  return accountId;
+}
+
 export function withMetaAccountParam(
   base: string,
   accountId: string | null,
   extra?: Record<string, string | number | undefined>,
 ): string {
   const params = new URLSearchParams();
-  if (accountId) params.set('metaAccountId', accountId);
+  const dbId = resolveMetaAccountQueryId(accountId);
+  if (dbId) params.set('metaAccountId', dbId);
   if (extra) {
     for (const [k, v] of Object.entries(extra)) {
       if (v !== undefined && v !== '') params.set(k, String(v));

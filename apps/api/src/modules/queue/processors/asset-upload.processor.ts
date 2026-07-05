@@ -4,10 +4,12 @@ import { Logger } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { QUEUE_NAMES, parseMetaApiError } from '@bulk-ads/shared';
+import { metaQueueConfig } from '../../../config/meta-queue.config';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { StorageService } from '../../storage/storage.service';
 import { MetaApiService } from '../../meta/meta-api.service';
 import { MetaService } from '../../meta/meta.service';
+import { MetaImageCacheService } from '../../meta/meta-image-cache.service';
 import { JobProgressGateway } from '../../websocket/job-progress.gateway';
 import { JobsService } from '../../jobs/jobs.service';
 import { JobCompletionService } from '../job-completion.service';
@@ -18,7 +20,7 @@ interface AssetUploadPayload {
   creativeGroupId: string;
 }
 
-@Processor(QUEUE_NAMES.ASSET_UPLOAD, { concurrency: 20 })
+@Processor(QUEUE_NAMES.ASSET_UPLOAD, { concurrency: metaQueueConfig.assetUploadConcurrency })
 export class AssetUploadProcessor extends WorkerHost {
   private readonly logger = new Logger(AssetUploadProcessor.name);
 
@@ -27,6 +29,7 @@ export class AssetUploadProcessor extends WorkerHost {
     private storage: StorageService,
     private metaApi: MetaApiService,
     private metaService: MetaService,
+    private imageCache: MetaImageCacheService,
     @InjectQueue(QUEUE_NAMES.CREATIVE) private creativeQueue: Queue,
     private progressGateway: JobProgressGateway,
     private jobsService: JobsService,
@@ -53,30 +56,38 @@ export class AssetUploadProcessor extends WorkerHost {
     if (!group) return;
 
     const accessToken = await this.metaService.getAccessToken(uploadJob.metaAccountId);
+    const orgId = uploadJob.organizationId;
+    const metaAccountId = uploadJob.metaAccount.metaAccountId;
 
-    await Promise.all(
-      group.assets.map(async (asset) => {
-        await this.prisma.asset.update({
-          where: { id: asset.id },
-          data: { uploadStatus: 'UPLOADING' },
-        });
+    for (const asset of group.assets) {
+      await this.prisma.asset.update({
+        where: { id: asset.id },
+        data: { uploadStatus: 'UPLOADING' },
+      });
 
-        const buffer = await this.storage.readFile(
-          uploadJob.storagePath!,
-          asset.localPath ?? `${asset.type}/${asset.filename}`,
-        );
-        const result = await this.metaApi.uploadImage(
-          accessToken,
-          uploadJob.metaAccount.metaAccountId,
-          buffer,
-          asset.filename,
-        );
-        await this.prisma.asset.update({
-          where: { id: asset.id },
-          data: { uploadStatus: 'UPLOADED', metaImageHash: result.hash },
-        });
-      }),
-    );
+      const buffer = await this.storage.readFile(
+        uploadJob.storagePath!,
+        asset.localPath ?? `${asset.type}/${asset.filename}`,
+      );
+
+      let hash: string | null = null;
+      if (orgId) {
+        hash = await this.imageCache.lookup(orgId, metaAccountId, buffer);
+      }
+
+      if (!hash) {
+        const result = await this.metaApi.uploadImage(accessToken, metaAccountId, buffer, asset.filename);
+        hash = result.hash;
+        if (orgId) {
+          await this.imageCache.store(orgId, metaAccountId, buffer, hash, asset.filename);
+        }
+      }
+
+      await this.prisma.asset.update({
+        where: { id: asset.id },
+        data: { uploadStatus: 'UPLOADED', metaImageHash: hash },
+      });
+    }
 
     await this.jobLog.log(jobId, `Assets uploaded for creative ${group.index}`, {
       category: 'asset_upload',

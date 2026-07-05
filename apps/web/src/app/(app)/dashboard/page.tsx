@@ -172,7 +172,7 @@ export default function DashboardPage() {
             icon={Eye}
           />
           <MetricTile label="Clicks" value={formatCompact(growth.metrics.clicks)} icon={MousePointerClick} />
-          <MetricTile label="CTR" value={`${growth.metrics.ctr.toFixed(2)}%`} icon={Megaphone} />
+          <MetricTile label="CTR" value={`${(growth.metrics.ctr ?? 0).toFixed(2)}%`} icon={Megaphone} />
         </div>
       ) : dashLoading ? (
         <MetricGridSkeleton count={4} />

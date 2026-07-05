@@ -1,5 +1,9 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { isMetaAccountDbId } from '@/lib/meta-account-id';
+
+export type { MetaAccountDbId } from '@/lib/meta-account-id';
+export { isMetaAccountDbId } from '@/lib/meta-account-id';
 
 export interface MetaAccountOption {
   id: string;
@@ -25,8 +29,19 @@ export const useMetaStore = create<MetaState>()(
     (set) => ({
       filterAccountId: null,
       selectedAccountId: null,
-      setFilterAccountId: (id) => set({ filterAccountId: id, selectedAccountId: id }),
-      setSelectedAccountId: (id) => set({ selectedAccountId: id, filterAccountId: id }),
+      setFilterAccountId: (id) => {
+        if (id !== null && !isMetaAccountDbId(id)) {
+          if (typeof console !== 'undefined') {
+            console.warn('[meta-store] Rejected non-UUID filterAccountId:', id);
+          }
+          return;
+        }
+        set({ filterAccountId: id, selectedAccountId: id });
+      },
+      setSelectedAccountId: (id) => {
+        if (id !== null && !isMetaAccountDbId(id)) return;
+        set({ selectedAccountId: id, filterAccountId: id });
+      },
       reset: () => set({ filterAccountId: null, selectedAccountId: null }),
     }),
     {
@@ -35,6 +50,21 @@ export const useMetaStore = create<MetaState>()(
         filterAccountId: s.filterAccountId,
         selectedAccountId: s.selectedAccountId,
       }),
+      merge: (persisted, current) => {
+        const saved = persisted as Partial<MetaState> | undefined;
+        const filterAccountId = isMetaAccountDbId(saved?.filterAccountId)
+          ? saved.filterAccountId
+          : null;
+        const selectedAccountId = isMetaAccountDbId(saved?.selectedAccountId)
+          ? saved.selectedAccountId
+          : null;
+        return {
+          ...current,
+          ...saved,
+          filterAccountId,
+          selectedAccountId,
+        };
+      },
     },
   ),
 );

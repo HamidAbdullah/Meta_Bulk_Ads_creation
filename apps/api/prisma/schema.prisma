@@ -124,6 +124,7 @@ model Organization {
   assets                Asset[]
   metaCreatives         MetaCreative[]
   metaAds               MetaAd[]
+  metaImageCache        MetaImageCache[]
   createdAt             DateTime             @default(now()) @map("created_at")
   updatedAt             DateTime             @updatedAt @map("updated_at")
 
@@ -549,6 +550,21 @@ model MetaAd {
   @@index([organizationId])
   @@index([status])
   @@map("meta_ads")
+}
+
+model MetaImageCache {
+  id             String       @id @default(uuid())
+  organizationId String       @map("organization_id")
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  metaAccountId  String       @map("meta_account_id")
+  contentHash    String       @map("content_hash")
+  metaImageHash  String       @map("meta_image_hash")
+  filename       String?
+  uploadedAt     DateTime     @default(now()) @map("uploaded_at")
+
+  @@unique([organizationId, metaAccountId, contentHash])
+  @@index([organizationId, metaAccountId])
+  @@map("meta_image_cache")
 }
 
 model JobLog {

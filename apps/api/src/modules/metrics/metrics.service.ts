@@ -1,7 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { metaAuthMessageFromGraph, META_LOGIN_REQUIRED_SCOPES } from '@bulk-ads/shared';
 import { PrismaService } from '../../prisma/prisma.service';
-import { MetaApiService, type MetaInsightsDatePreset, type MetaInsightsTimeRange } from '../meta/meta-api.service';
+import { MetaApiService, normalizeMetaInsightsDatePreset, type MetaInsightsDatePreset, type MetaInsightsTimeRange } from '../meta/meta-api.service';
+import { parseOptionalMetaAccountDbId } from '../meta/meta-account-id.util';
 import { MetaService } from '../meta/meta.service';
 import { MetaAppCredentialsService } from '../meta/meta-app-credentials.service';
 import type { AuthUser } from '../../common/decorators/current-user.decorator';
@@ -57,10 +58,10 @@ function summarizePageInsights(
     totals[m.name] = (m.values ?? []).reduce((sum, v) => sum + (v.value ?? 0), 0);
   }
   return {
-    pageImpressions: totals.page_impressions ?? 0,
-    pageEngagedUsers: totals.page_engaged_users ?? 0,
+    pageImpressions: totals.page_views ?? totals.page_impressions ?? 0,
+    pageEngagedUsers: totals.page_post_engagements ?? totals.page_engaged_users ?? 0,
     pagePostEngagements: totals.page_post_engagements ?? 0,
-    pageFans: totals.page_fans ?? 0,
+    pageFans: totals.page_follows ?? totals.page_fans ?? 0,
   };
 }
 
@@ -82,11 +83,13 @@ export class MetricsService {
     timeRange?: MetaInsightsTimeRange,
   ) {
     const orgId = user.orgId;
+    const accountDbId = parseOptionalMetaAccountDbId(metaAccountId, this.logger, 'metrics.dashboard');
+    datePreset = normalizeMetaInsightsDatePreset(datePreset);
     const where: Record<string, unknown> = { organizationId: orgId };
-    if (metaAccountId) where.metaAccountId = metaAccountId;
+    if (accountDbId) where.metaAccountId = accountDbId;
 
     const accountWhere: Record<string, unknown> = { organizationId: orgId };
-    if (metaAccountId) accountWhere.id = metaAccountId;
+    if (accountDbId) accountWhere.id = accountDbId;
 
     const fbWhere: Record<string, unknown> = { organizationId: orgId };
 
@@ -119,10 +122,10 @@ export class MetricsService {
         _sum: { createdAds: true, failedAds: true, totalCreatives: true },
       }),
       this.prisma.campaign.count({
-        where: { organizationId: orgId, ...(metaAccountId ? { metaAccountId } : {}) },
+        where: { organizationId: orgId, ...(accountDbId ? { metaAccountId: accountDbId } : {}) },
       }),
       this.prisma.adSet.count({
-        where: { campaign: { organizationId: orgId, ...(metaAccountId ? { metaAccountId } : {}) } },
+        where: { campaign: { organizationId: orgId, ...(accountDbId ? { metaAccountId: accountDbId } : {}) } },
       }),
       this.prisma.uploadJob.findMany({
         where,
@@ -161,9 +164,11 @@ export class MetricsService {
           const days =
             datePreset === 'last_30d' || datePreset === 'last_month'
               ? 30
-              : datePreset === 'last_15d' || datePreset === 'last_14d'
-                ? 15
-                : datePreset === 'last_3d'
+              : datePreset === 'last_28d' || datePreset === 'last_14d'
+                ? 14
+                : datePreset === 'last_90d'
+                  ? 30
+                  : datePreset === 'last_3d'
                   ? 3
                   : datePreset === 'today' || datePreset === 'yesterday'
                     ? 1
@@ -223,7 +228,9 @@ export class MetricsService {
     datePreset: MetaInsightsDatePreset = 'last_7d',
     timeRange?: MetaInsightsTimeRange,
   ) {
-    const account = await this.resolveMetaAccount(user.orgId, metaAccountDbId);
+    const accountDbId = parseOptionalMetaAccountDbId(metaAccountDbId, this.logger, 'metrics.adInsights');
+    datePreset = normalizeMetaInsightsDatePreset(datePreset);
+    const account = await this.resolveMetaAccount(user.orgId, accountDbId);
     if (!account) {
       return {
         available: false as const,
@@ -442,8 +449,9 @@ export class MetricsService {
   }
 
   async getUploadMetrics(user: AuthUser, metaAccountId?: string) {
+    const accountDbId = parseOptionalMetaAccountDbId(metaAccountId, this.logger, 'metrics.uploads');
     const where: Record<string, unknown> = { organizationId: user.orgId };
-    if (metaAccountId) where.metaAccountId = metaAccountId;
+    if (accountDbId) where.metaAccountId = accountDbId;
 
     const [byStatus, recentFailures, avgDuration] = await Promise.all([
       this.prisma.uploadJob.groupBy({

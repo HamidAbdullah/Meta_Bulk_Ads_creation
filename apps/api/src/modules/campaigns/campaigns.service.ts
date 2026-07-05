@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { CampaignSource, BudgetStrategy } from '@prisma/client';
 import {
   CONVERSION_LOCATIONS,
@@ -11,22 +11,28 @@ import {
 import { PrismaService } from '../../prisma/prisma.service';
 import { MetaService } from '../meta/meta.service';
 import { MetaApiService } from '../meta/meta-api.service';
+import { MetaResourceReuseService } from '../meta/meta-resource-reuse.service';
+import { parseOptionalMetaAccountDbId } from '../meta/meta-account-id.util';
 import { CreateAdSetDto, CreateCampaignDto } from './dto/create-campaign.dto';
 
 import type { AuthUser } from '../../common/decorators/current-user.decorator';
 
 @Injectable()
 export class CampaignsService {
+  private readonly logger = new Logger(CampaignsService.name);
+
   constructor(
     private prisma: PrismaService,
     private metaService: MetaService,
     private metaApi: MetaApiService,
+    private metaReuse: MetaResourceReuseService,
   ) {}
 
   async listAll(user: AuthUser, metaAccountDbId?: string) {
+    const accountDbId = parseOptionalMetaAccountDbId(metaAccountDbId, this.logger, 'campaigns.list');
     const accounts = await this.metaService.listAccounts(user.orgId, user.id);
-    const accountIds = metaAccountDbId
-      ? accounts.filter((a) => a.id === metaAccountDbId).map((a) => a.id)
+    const accountIds = accountDbId
+      ? accounts.filter((a) => a.id === accountDbId).map((a) => a.id)
       : accounts.map((a) => a.id);
 
     return this.prisma.campaign.findMany({
@@ -48,6 +54,11 @@ export class CampaignsService {
     const special = SPECIAL_AD_CATEGORIES.find((s) => s.value === dto.specialAdCategory);
     const metaObjective = mapObjectiveToMeta(dto.objective as CampaignObjectiveKey);
     const token = await this.metaService.getAccessToken(account.id);
+
+    const existing = await this.metaReuse.findExistingCampaign(user.orgId, account.id, dto.name);
+    if (existing) {
+      return this.prisma.campaign.findUniqueOrThrow({ where: { id: existing.id } });
+    }
 
     let created: { id: string };
     try {
@@ -120,6 +131,11 @@ export class CampaignsService {
       throw new BadRequestException(
         `Daily/lifetime budget must be at least ${minBudgetCents / 100} in account currency.`,
       );
+    }
+
+    const existingAdSet = await this.metaReuse.findExistingAdSet(campaign.id, dto.name);
+    if (existingAdSet) {
+      return this.prisma.adSet.findUniqueOrThrow({ where: { id: existingAdSet.id } });
     }
 
     let created: { id: string };

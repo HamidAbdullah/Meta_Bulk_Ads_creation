@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
@@ -8,6 +8,7 @@ import { api } from '@/lib/api';
 import { isValidUrl, normalizeUrl } from '@/lib/url';
 import { useAuthStore } from '@/stores/auth-store';
 import { useMetaStore } from '@/stores/meta-store';
+import { isMetaAccountDbId } from '@/lib/meta-account-id';
 import { useWizardStore, WIZARD_MAX_STEP } from '@/stores/wizard-store';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -17,6 +18,9 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
 import type { ValidationReport } from '@bulk-ads/shared';
 import { REQUIRED_FOLDERS, isMessagingTargeting, validateWebsiteTrafficAdCompatibility } from '@bulk-ads/shared';
+import { MetaLaunchAssetValidationCard } from '@/components/meta/meta-launch-asset-validation-card';
+import type { MetaLaunchAssetValidation } from '@/lib/meta-launch-validation-types';
+import { ApiError } from '@/lib/api';
 
 const STEPS = [
   'Media Type',
@@ -41,7 +45,7 @@ const adContentSchema = z.object({
     .refine(isValidUrl, 'Enter a valid URL (e.g. https://yoursite.com)'),
 });
 
-export default function UploadJobPage() {
+function UploadJobWizard() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const token = useAuthStore((s) => s.accessToken);
@@ -70,9 +74,14 @@ export default function UploadJobPage() {
   }, [w.jobId, w.step, w.metaAccountId, w.campaignId, w.adSetId, w.name, w.publishStatus, token]);
   const [files, setFiles] = useState<FileList | null>(null);
   const [formError, setFormError] = useState('');
+  const [launchAssetError, setLaunchAssetError] = useState<MetaLaunchAssetValidation | null>(null);
   const [syncError, setSyncError] = useState('');
   const autoSyncedCampaignsFor = useRef<string | null>(null);
   const autoSyncedAdSetsFor = useRef<string | null>(null);
+
+  const setWizardField = useWizardStore((s) => s.setField);
+  const wizardMetaAccountId = useWizardStore((s) => s.metaAccountId);
+  const autoSelectedMetaAccount = useRef(false);
 
   const { data: accounts } = useQuery({
     queryKey: ['meta-accounts'],
@@ -85,15 +94,69 @@ export default function UploadJobPage() {
   });
 
   useEffect(() => {
-    if (!accounts?.length || w.metaAccountId) return;
+    autoSelectedMetaAccount.current = false;
+  }, [filterAccountId]);
+
+  useEffect(() => {
+    if (!accounts?.length || wizardMetaAccountId || autoSelectedMetaAccount.current) return;
+    const resolvedFilterId =
+      filterAccountId && isMetaAccountDbId(filterAccountId)
+        ? filterAccountId
+        : filterAccountId
+          ? accounts.find(
+              (a) =>
+                a.accountName?.toLowerCase() === filterAccountId.toLowerCase() ||
+                a.metaAccountId === filterAccountId,
+            )?.id
+          : undefined;
+    const preferredFromFilter = resolvedFilterId
+      ? accounts.find((a) => a.id === resolvedFilterId)
+      : undefined;
     const preferred =
-      (filterAccountId && accounts.find((a) => a.id === filterAccountId)) ??
+      preferredFromFilter ??
       accounts.find((a) => a.isSelected) ??
+      accounts.find((a) => isMetaAccountDbId(a.id)) ??
       accounts[0];
-    if (preferred) w.setField('metaAccountId', preferred.id);
-  }, [accounts, w.metaAccountId, w, filterAccountId]);
+    if (preferred?.id && isMetaAccountDbId(preferred.id)) {
+      autoSelectedMetaAccount.current = true;
+      setWizardField('metaAccountId', preferred.id);
+    }
+  }, [accounts, wizardMetaAccountId, filterAccountId, setWizardField]);
 
   const selectedAccount = accounts?.find((a) => a.id === w.metaAccountId);
+
+  const {
+    data: launchAssetValidation,
+    isLoading: launchAssetValidationLoading,
+    refetch: refetchLaunchAssetValidation,
+  } = useQuery({
+    queryKey: ['meta-validate-launch-assets', w.metaAccountId],
+    queryFn: () =>
+      api.get<MetaLaunchAssetValidation>(
+        `/meta/validate-launch-assets?metaAccountId=${encodeURIComponent(w.metaAccountId)}`,
+        token,
+      ),
+    enabled: !!w.metaAccountId && isMetaAccountDbId(w.metaAccountId) && !!token && w.step >= 2,
+    staleTime: 30_000,
+  });
+
+  useEffect(() => {
+    if (launchAssetValidation) {
+      console.log('[validate-launch-assets]', {
+        valid: launchAssetValidation.valid,
+        placementMode: launchAssetValidation.placementMode,
+        requiresInstagram: launchAssetValidation.requiresInstagram,
+        code: launchAssetValidation.valid === false ? launchAssetValidation.code : undefined,
+      });
+    }
+    if (launchAssetValidation && !launchAssetValidation.valid) {
+      setLaunchAssetError(launchAssetValidation);
+    } else if (launchAssetValidation?.valid) {
+      setLaunchAssetError(null);
+    }
+  }, [launchAssetValidation]);
+
+  const assetsReadyForLaunch = launchAssetValidation?.valid === true;
 
   const { data: metaStatus } = useQuery({
     queryKey: ['meta-status'],
@@ -296,7 +359,17 @@ export default function UploadJobPage() {
     mutationFn: () =>
       api.post(`/upload/jobs/${w.jobId}/launch`, { publishStatus: w.publishStatus }, token),
     onSuccess: () => router.push(`/jobs/${w.jobId}`),
-    onError: (e: Error) => setFormError(e.message),
+    onError: (e: Error) => {
+      if (e instanceof ApiError && e.details && typeof e.details === 'object') {
+        const details = e.details as MetaLaunchAssetValidation;
+        if (details.valid === false) {
+          setLaunchAssetError(details);
+          setFormError(details.message);
+          return;
+        }
+      }
+      setFormError(e.message);
+    },
   });
 
   const report = w.validationReport as ValidationReport | null;
@@ -376,16 +449,36 @@ export default function UploadJobPage() {
                 ))}
               </select>
             </div>
-            {metaStatus && !metaStatus.instagram.ready && (
+            {launchAssetValidation && !launchAssetValidation.requiresInstagram && (
+              <p className="text-sm text-muted-foreground rounded-md border bg-muted/30 px-3 py-2">
+                Instagram validation skipped because placement mode is Facebook Only.
+              </p>
+            )}
+            {launchAssetValidation?.requiresInstagram &&
+              metaStatus &&
+              !metaStatus.instagram.ready &&
+              !launchAssetValidationLoading &&
+              !assetsReadyForLaunch && (
               <div className="rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
                 <p className="font-medium text-amber-700">Instagram account required</p>
                 <p className="text-muted-foreground mt-1">
                   {metaStatus.instagram.message ??
-                    'Link an Instagram Business account to your Facebook Page, or set META_INSTAGRAM_USER_ID in apps/api/.env'}
+                    'Link an Instagram Business account to your Facebook Page, or set META_CREATIVE_PLACEMENT_MODE=facebook_only in apps/api/.env'}
                 </p>
               </div>
             )}
-            {metaStatus?.instagram.ready && (
+            {launchAssetValidation && !launchAssetValidation.requiresInstagram && assetsReadyForLaunch && (
+              <p className="text-sm text-green-600">
+                Facebook-only mode — Page and ad account are ready. Instagram is not required.
+              </p>
+            )}
+            <MetaLaunchAssetValidationCard
+              validation={launchAssetError ?? launchAssetValidation ?? null}
+              loading={launchAssetValidationLoading && !!w.metaAccountId}
+            />
+            {launchAssetValidation?.requiresInstagram &&
+              metaStatus?.instagram.ready &&
+              assetsReadyForLaunch && (
               <p className="text-sm text-green-600">
                 Instagram ready
                 {metaStatus.instagram.instagramUsername
@@ -399,7 +492,11 @@ export default function UploadJobPage() {
               <Button variant="outline" onClick={w.prevStep}>Back</Button>
               <Button
                 onClick={w.nextStep}
-                disabled={!w.metaAccountId || (metaStatus != null && !metaStatus.instagram.ready)}
+                disabled={
+                  !w.metaAccountId ||
+                  launchAssetValidationLoading ||
+                  (launchAssetValidation != null && !assetsReadyForLaunch)
+                }
               >
                 Next
               </Button>
@@ -742,12 +839,22 @@ export default function UploadJobPage() {
                 <p className="text-destructive mt-2">{report.objectiveMessage}</p>
               )}
             </div>
+            <MetaLaunchAssetValidationCard
+              validation={launchAssetError ?? launchAssetValidation ?? null}
+              loading={launchAssetValidationLoading}
+              className="mt-2"
+            />
             <p className="text-xs text-muted-foreground">
               By launching, you confirm this bulk upload will create ads on Meta using the settings above.
             </p>
             <div className="flex gap-2">
               <Button variant="outline" onClick={w.prevStep}>Back</Button>
-              <Button onClick={w.nextStep} disabled={!report.valid}>Confirm &amp; continue</Button>
+              <Button
+                onClick={w.nextStep}
+                disabled={!report.valid || launchAssetValidationLoading || !assetsReadyForLaunch}
+              >
+                Confirm &amp; continue
+              </Button>
             </div>
           </CardContent>
         </Card>
@@ -758,10 +865,32 @@ export default function UploadJobPage() {
           <CardHeader><CardTitle>Step 9: Launch upload</CardTitle></CardHeader>
           <CardContent className="space-y-4">
             <p>Ready to process {report?.totalCreatives ?? 0} creatives.</p>
-            {formError && <p className="text-sm text-destructive">{formError}</p>}
+            <MetaLaunchAssetValidationCard
+              validation={launchAssetError ?? launchAssetValidation ?? null}
+              loading={launchAssetValidationLoading}
+            />
+            {formError && !launchAssetError && <p className="text-sm text-destructive">{formError}</p>}
             <div className="flex gap-2">
               <Button variant="outline" onClick={w.prevStep}>Back</Button>
-              <Button onClick={() => launch.mutate()} disabled={launch.isPending || !report?.valid}>
+              <Button
+                onClick={() => {
+                  setFormError('');
+                  void refetchLaunchAssetValidation().then(({ data }) => {
+                    if (data && !data.valid) {
+                      setLaunchAssetError(data);
+                      setFormError(data.message);
+                      return;
+                    }
+                    launch.mutate();
+                  });
+                }}
+                disabled={
+                  launch.isPending ||
+                  !report?.valid ||
+                  launchAssetValidationLoading ||
+                  !assetsReadyForLaunch
+                }
+              >
                 {launch.isPending ? 'Launching...' : 'Launch bulk upload'}
               </Button>
             </div>
@@ -769,5 +898,20 @@ export default function UploadJobPage() {
         </Card>
       )}
     </div>
+  );
+}
+
+export default function UploadJobPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="max-w-3xl space-y-6">
+          <h1 className="text-3xl font-bold">Bulk Upload Wizard</h1>
+          <p className="text-sm text-muted-foreground">Loading wizard…</p>
+        </div>
+      }
+    >
+      <UploadJobWizard />
+    </Suspense>
   );
 }

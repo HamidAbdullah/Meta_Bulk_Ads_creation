@@ -2,6 +2,7 @@ import { Controller, Get, Post, Param, Query, Body, ParseIntPipe, DefaultValuePi
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { JobStatus } from '@prisma/client';
 import { JobsService } from './jobs.service';
+import { MetaPipelineMonitoringService, MetaPipelineMonitoringSnapshot } from '../queue/meta-pipeline-monitoring.service';
 import { CreateJobDto } from './dto/create-job.dto';
 import { CurrentUser, AuthUser } from '../../common/decorators/current-user.decorator';
 import { RequirePermissions } from '../../common/decorators/permissions.decorator';
@@ -11,7 +12,20 @@ import { PERMISSIONS } from '@bulk-ads/shared';
 @ApiBearerAuth()
 @Controller('jobs')
 export class JobsController {
-  constructor(private jobsService: JobsService) {}
+  constructor(
+    private jobsService: JobsService,
+    private metaMonitoring: MetaPipelineMonitoringService,
+  ) {}
+
+  @Get('monitoring/meta-pipeline')
+  @RequirePermissions(PERMISSIONS.JOBS_READ)
+  @ApiOperation({ summary: 'Meta API rate limit, queue depth, and worker concurrency metrics' })
+  metaPipelineMonitoring(
+    @CurrentUser() user: AuthUser,
+    @Query('metaAccountId') metaAccountId?: string,
+  ): Promise<MetaPipelineMonitoringSnapshot> {
+    return this.metaMonitoring.getSnapshot(user.orgId, metaAccountId);
+  }
 
   @Post()
   @RequirePermissions(PERMISSIONS.JOBS_WRITE)

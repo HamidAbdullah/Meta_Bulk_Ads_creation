@@ -12,6 +12,7 @@ import { CreativeProcessor } from './processors/creative.processor';
 import { AdCreationProcessor } from './processors/ad-creation.processor';
 import { DeadLetterProcessor } from './processors/dead-letter.processor';
 import { RetryProcessor } from './processors/retry.processor';
+import { MetaPipelineMonitoringService } from './meta-pipeline-monitoring.service';
 import { MetaModule } from '../meta/meta.module';
 import { JobsModule } from '../jobs/jobs.module';
 import { StorageModule } from '../storage/storage.module';
@@ -43,8 +44,9 @@ const bullProviders = [
     SyncQueueOrchestratorService,
     JobPipelineService,
     JobCompletionService,
+    MetaPipelineMonitoringService,
     ...(isSyncQueue() ? [] : bullProviders),
   ],
-  exports: [QueueOrchestratorService, JobCompletionService],
+  exports: [QueueOrchestratorService, JobCompletionService, MetaPipelineMonitoringService],
 })
 export class QueueModule {}

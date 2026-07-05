@@ -64,6 +64,19 @@ const nextConfig: NextConfig = {
         source: '/api/v1/:path*',
         destination: `${apiOrigin}/api/v1/:path*`,
       },
+      // Exact path — socket.io polls /socket.io?EIO=… (no extra segment)
+      {
+        source: '/socket.io',
+        destination: `${apiOrigin}/socket.io/`,
+      },
+      {
+        source: '/socket.io/',
+        destination: `${apiOrigin}/socket.io/`,
+      },
+      {
+        source: '/socket.io/:path*',
+        destination: `${apiOrigin}/socket.io/:path*`,
+      },
     ];
   },
   experimental: {

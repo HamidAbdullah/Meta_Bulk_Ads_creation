@@ -418,6 +418,19 @@ export class MetaAssetSyncService implements OnModuleInit {
     return account;
   }
 
+  /** Clears org-wide page/Instagram selection when the active ad account changes. */
+  async clearAssetSelections(facebookAccountId: string) {
+    await this.prisma.facebookPage.updateMany({
+      where: { facebookAccountId },
+      data: { isSelected: false },
+    });
+    await this.prisma.instagramAccount.updateMany({
+      where: { facebookAccountId },
+      data: { isSelected: false },
+    });
+    this.logger.log({ facebookAccountId }, '[Assets] Cleared page and Instagram selections');
+  }
+
   async selectPage(organizationId: string, pageDbId: string) {
     const page = await this.prisma.facebookPage.findFirst({
       where: { id: pageDbId, facebookAccount: { organizationId } },
@@ -433,6 +446,27 @@ export class MetaAssetSyncService implements OnModuleInit {
       data: { isSelected: true },
     });
     return page;
+  }
+
+  async selectInstagram(organizationId: string, instagramDbId: string) {
+    const ig = await this.prisma.instagramAccount.findFirst({
+      where: { id: instagramDbId, facebookAccount: { organizationId } },
+    });
+    if (!ig) throw new Error('Instagram account not found');
+
+    await this.prisma.instagramAccount.updateMany({
+      where: { facebookAccountId: ig.facebookAccountId },
+      data: { isSelected: false },
+    });
+    await this.prisma.instagramAccount.update({
+      where: { id: instagramDbId },
+      data: { isSelected: true },
+    });
+    this.logger.log(
+      { organizationId, instagramDbId, instagramId: ig.instagramId, username: ig.username },
+      '[Assets] Instagram account selected',
+    );
+    return ig;
   }
 
   /**

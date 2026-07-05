@@ -2,7 +2,7 @@ import { useAuthStore } from '@/stores/auth-store';
 import { clearLocalSession } from '@/lib/session-cleanup';
 
 /** Use same-origin proxy on HTTPS (ngrok) to avoid mixed-content blocking. */
-function resolveApiBaseUrl(): string {
+export function resolveApiBaseUrl(): string {
   const configured = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api/v1';
   if (typeof window === 'undefined') return configured;
   const { protocol, hostname } = window.location;
@@ -12,10 +12,22 @@ function resolveApiBaseUrl(): string {
   return configured;
 }
 
+/** Socket.IO base URL — same-origin on HTTPS tunnels so /socket.io rewrites to the API. */
+export function resolveWsBaseUrl(): string {
+  const configured = process.env.NEXT_PUBLIC_WS_URL ?? 'http://localhost:4000';
+  if (typeof window === 'undefined') return configured;
+  const { protocol, hostname } = window.location;
+  if (protocol === 'https:' && hostname !== 'localhost' && hostname !== '127.0.0.1') {
+    return window.location.origin;
+  }
+  return configured;
+}
+
 export class ApiError extends Error {
   constructor(
     public status: number,
     message: string,
+    public details?: unknown,
   ) {
     super(message);
   }
@@ -90,6 +102,7 @@ async function request<T>(
       error?: string;
       step?: string;
       development?: { hint?: string };
+      details?: unknown;
     };
     const nested =
       typeof err.message === 'object' && err.message !== null && !Array.isArray(err.message)
@@ -122,7 +135,7 @@ async function request<T>(
         serverMsg ??
         'The API returned an error. Check server logs or retry in a moment.';
     }
-    throw new ApiError(res.status, message);
+    throw new ApiError(res.status, message, err.details);
   }
   if (res.status === 204) return undefined as T;
   return res.json();

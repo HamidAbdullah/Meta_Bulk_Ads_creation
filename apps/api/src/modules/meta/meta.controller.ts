@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Post, Query, Param } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Logger, Post, Query, Param } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { MetaService } from './meta.service';
 import { MetaObjectiveService } from './meta-objective.service';
@@ -11,17 +11,41 @@ import { MetaAppCredentialsService } from './meta-app-credentials.service';
 import { SelectAccountDto } from './dto/select-account.dto';
 import { ObjectiveCompatibilityQueryDto } from './dto/objective-compatibility-query.dto';
 import { MetaAdAccountDiagnosticService } from './meta-ad-account-diagnostic.service';
+import { MetaRateLimitManager } from './meta-rate-limit-manager.service';
+import { MetaAssetValidationService } from './meta-asset-validation.service';
+import { parseOptionalMetaAccountDbId } from './meta-account-id.util';
 
 @ApiTags('Meta')
 @ApiBearerAuth()
 @Controller('meta')
 export class MetaController {
+  private readonly logger = new Logger(MetaController.name);
+
   constructor(
     private metaService: MetaService,
     private metaObjectiveService: MetaObjectiveService,
     private metaAppCredentials: MetaAppCredentialsService,
     private metaDiagnostic: MetaAdAccountDiagnosticService,
+    private rateLimitManager: MetaRateLimitManager,
+    private metaAssetValidation: MetaAssetValidationService,
   ) {}
+
+  @Get('rate-limit/accounts')
+  @RequirePermissions(PERMISSIONS.META_CONNECT)
+  @ApiOperation({ summary: 'Per-ad-account Meta rate limit status for the organization' })
+  listAccountRateLimits(@CurrentUser() user: AuthUser) {
+    return this.rateLimitManager.listAccountMonitoring(user.orgId);
+  }
+
+  @Get('rate-limit/metrics')
+  @RequirePermissions(PERMISSIONS.META_CONNECT)
+  @ApiOperation({ summary: 'Meta API rate limiter metrics (all active accounts, or one account)' })
+  rateLimitMetrics(@Query('metaAccountId') metaAccountId?: string) {
+    if (metaAccountId) {
+      return this.rateLimitManager.getMetrics(metaAccountId);
+    }
+    return this.rateLimitManager.listActiveLimiters();
+  }
 
   @Get('app-settings')
   @RequirePermissions(PERMISSIONS.META_CONNECT)
@@ -140,23 +164,75 @@ export class MetaController {
 
   @Get('pages')
   @RequirePermissions(PERMISSIONS.META_CONNECT)
-  @ApiOperation({ summary: 'Connected Facebook Pages' })
-  pages(@CurrentUser() user: AuthUser) {
-    return this.metaService.listPages(user.orgId);
+  @ApiOperation({ summary: 'Facebook Pages assigned to the selected (or queried) ad account' })
+  pages(@CurrentUser() user: AuthUser, @Query('metaAccountId') metaAccountId?: string) {
+    return this.metaService.listPages(user.orgId, user.id, metaAccountId);
   }
 
   @Get('instagram')
   @RequirePermissions(PERMISSIONS.META_CONNECT)
-  @ApiOperation({ summary: 'Connected Instagram Business accounts' })
-  instagram(@CurrentUser() user: AuthUser) {
-    return this.metaService.listInstagram(user.orgId);
+  @ApiOperation({
+    summary: 'Instagram accounts assigned to the selected (or queried) ad account',
+  })
+  instagram(@CurrentUser() user: AuthUser, @Query('metaAccountId') metaAccountId?: string) {
+    return this.metaService.listInstagram(user.orgId, user.id, metaAccountId);
+  }
+
+  @Get('validate-launch-assets')
+  @RequirePermissions(PERMISSIONS.META_CONNECT)
+  @ApiOperation({
+    summary: 'Pre-flight check: ad account, Page, and Instagram are assignable before bulk upload',
+  })
+  validateLaunchAssets(
+    @CurrentUser() user: AuthUser,
+    @Query('metaAccountId') metaAccountId: string,
+  ) {
+    const accountDbId = parseOptionalMetaAccountDbId(
+      metaAccountId,
+      this.logger,
+      'meta.validate-launch-assets',
+    );
+    if (!accountDbId) {
+      throw new BadRequestException(
+        'metaAccountId must be the MetaAccount database UUID from GET /meta/accounts',
+      );
+    }
+    return this.metaAssetValidation.validateForLaunch(user.orgId, accountDbId, user.id).then((result) => {
+      this.logger.log(
+        {
+          metaAccountDbId: accountDbId,
+          valid: result.valid,
+          placementMode: result.placementMode,
+          requiresInstagram: result.requiresInstagram,
+          code: result.valid ? undefined : result.code,
+        },
+        'GET /meta/validate-launch-assets response',
+      );
+      return result;
+    });
   }
 
   @Post('select-account')
   @RequirePermissions(PERMISSIONS.META_CONNECT)
-  @ApiOperation({ summary: 'Select active Meta ad account (and optional Page)' })
+  @ApiOperation({ summary: 'Select active Meta ad account (and optional Page / Instagram)' })
   selectAccount(@CurrentUser() user: AuthUser, @Body() dto: SelectAccountDto) {
-    return this.metaService.selectAccount(user.orgId, dto.metaAccountId, dto.pageId);
+    this.logger.log(
+      {
+        userId: user.id,
+        orgId: user.orgId,
+        metaAccountDbId: dto.metaAccountId,
+        pageDbId: dto.pageId ?? null,
+        instagramDbId: dto.instagramId ?? null,
+      },
+      'POST /meta/select-account',
+    );
+    return this.metaService.selectAccount(
+      user.orgId,
+      user.id,
+      dto.metaAccountId,
+      dto.pageId,
+      dto.instagramId,
+    );
   }
 
   @Post('sync-assets')
@@ -168,6 +244,7 @@ export class MetaController {
 
   @Get('accounts')
   @RequirePermissions(PERMISSIONS.META_CONNECT)
+  @ApiOperation({ summary: 'Meta ad accounts for the organization (database UUID + act id)' })
   listAccounts(@CurrentUser() user: AuthUser) {
     return this.metaService.listAccounts(user.orgId, user.id);
   }

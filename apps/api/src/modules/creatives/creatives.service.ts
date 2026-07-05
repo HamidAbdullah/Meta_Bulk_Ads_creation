@@ -5,7 +5,8 @@ import {
 } from '@bulk-ads/shared';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MetaService } from '../meta/meta.service';
-import { MetaApiService, type MetaInsightsDatePreset, type MetaInsightsTimeRange } from '../meta/meta-api.service';
+import { MetaApiService, normalizeMetaInsightsDatePreset, type MetaInsightsDatePreset, type MetaInsightsTimeRange } from '../meta/meta-api.service';
+import { parseOptionalMetaAccountDbId } from '../meta/meta-account-id.util';
 import { MetaAppCredentialsService } from '../meta/meta-app-credentials.service';
 import type { AuthUser } from '../../common/decorators/current-user.decorator';
 
@@ -37,13 +38,15 @@ export class CreativesService {
     timeRange?: MetaInsightsTimeRange,
   ) {
     const orgId = user.orgId;
+    const accountDbId = parseOptionalMetaAccountDbId(metaAccountId, this.logger, 'creatives.list');
+    datePreset = normalizeMetaInsightsDatePreset(datePreset);
     const jobWhere: Record<string, unknown> = { organizationId: orgId };
-    if (metaAccountId) jobWhere.metaAccountId = metaAccountId;
+    if (accountDbId) jobWhere.metaAccountId = accountDbId;
     const pageNum = Math.max(1, Number(page) || 1);
     const limitNum = Math.min(Math.max(1, Number(limit) || 50), 200);
     const skip = (pageNum - 1) * limitNum;
 
-    const insightMap = await this.loadAdInsights(user, metaAccountId, datePreset, timeRange);
+    const insightMap = await this.loadAdInsights(user, accountDbId, datePreset, timeRange);
 
     const [rawItems, total] = await Promise.all([
       this.prisma.creativeGroup.findMany({

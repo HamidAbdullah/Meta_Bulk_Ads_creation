@@ -2,6 +2,7 @@ import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
 import { Logger } from '@nestjs/common';
 import { QUEUE_NAMES, parseMetaApiError } from '@bulk-ads/shared';
+import { metaQueueConfig } from '../../../config/meta-queue.config';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { MetaApiService } from '../../meta/meta-api.service';
 import { MetaService } from '../../meta/meta.service';
@@ -15,7 +16,7 @@ interface AdCreationPayload {
   creativeGroupId: string;
 }
 
-@Processor(QUEUE_NAMES.AD_CREATION, { concurrency: 10 })
+@Processor(QUEUE_NAMES.AD_CREATION, { concurrency: metaQueueConfig.adCreationConcurrency })
 export class AdCreationProcessor extends WorkerHost {
   private readonly logger = new Logger(AdCreationProcessor.name);
 

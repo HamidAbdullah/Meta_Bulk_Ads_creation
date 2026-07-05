@@ -15,6 +15,7 @@ import { StorageService } from '../storage/storage.service';
 import { ValidationService } from '../validation/validation.service';
 import { QueueOrchestratorService } from '../queue/queue-orchestrator.service';
 import { MetaObjectiveService } from '../meta/meta-objective.service';
+import { MetaAssetValidationService } from '../meta/meta-asset-validation.service';
 import { JobLogService } from '../jobs/job-log.service';
 import { LaunchJobDto } from './dto/launch-job.dto';
 
@@ -35,6 +36,7 @@ export class UploadService {
     private validation: ValidationService,
     private queueOrchestrator: QueueOrchestratorService,
     private metaObjectiveService: MetaObjectiveService,
+    private metaAssetValidation: MetaAssetValidationService,
     private jobLog: JobLogService,
   ) {}
 
@@ -163,6 +165,24 @@ export class UploadService {
         : `${friendly.title}: ${friendly.message}`;
       this.logger.warn({ jobId, err: message }, 'Objective validation failed at launch');
       throw new BadRequestException(message);
+    }
+
+    const assetValidation = await this.metaAssetValidation.validateForLaunch(
+      user.orgId,
+      job.metaAccountId,
+      user.id,
+    );
+    if (!assetValidation.valid) {
+      await this.jobLog.log(jobId, assetValidation.message, {
+        category: 'launch',
+        level: 'ERROR',
+        metadata: { code: assetValidation.code, checks: assetValidation.checks },
+      });
+      throw new BadRequestException({
+        message: assetValidation.message,
+        code: assetValidation.code,
+        details: assetValidation,
+      });
     }
 
     await this.prisma.uploadJob.update({

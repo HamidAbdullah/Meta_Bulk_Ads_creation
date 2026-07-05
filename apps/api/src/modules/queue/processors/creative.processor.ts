@@ -3,6 +3,7 @@ import { Job, Queue } from 'bullmq';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import { QUEUE_NAMES, parseMetaApiError } from '@bulk-ads/shared';
+import { metaQueueConfig } from '../../../config/meta-queue.config';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { MetaApiService } from '../../meta/meta-api.service';
 import { MetaService } from '../../meta/meta.service';
@@ -14,7 +15,7 @@ interface CreativePayload {
   creativeGroupId: string;
 }
 
-@Processor(QUEUE_NAMES.CREATIVE, { concurrency: 10 })
+@Processor(QUEUE_NAMES.CREATIVE, { concurrency: metaQueueConfig.creativeConcurrency })
 export class CreativeProcessor extends WorkerHost {
   private readonly logger = new Logger(CreativeProcessor.name);
 
@@ -53,23 +54,25 @@ export class CreativeProcessor extends WorkerHost {
     }
 
     const accessToken = await this.metaService.getAccessToken(uploadJob.metaAccountId);
-    const pageId = await this.metaService.getPageId(uploadJob.organizationId ?? undefined);
-    const instagramUserId = await this.metaService.resolveInstagramUserId(
+    const creativeParams = await this.metaService.buildUploadCreativeParams(
       accessToken,
       uploadJob.organizationId ?? undefined,
+      {
+        name: `${uploadJob.name} - Creative ${group.index}`,
+        link: uploadJob.destinationUrl,
+        message: uploadJob.primaryText,
+        headline: uploadJob.headline,
+        description: uploadJob.description,
+        callToAction: uploadJob.cta,
+        imageHashes: { square: hashes.square, story: hashes.story, landscape: hashes.landscape },
+      },
     );
 
-    const result = await this.metaApi.createAdCreative(accessToken, uploadJob.metaAccount.metaAccountId, {
-      name: `${uploadJob.name} - Creative ${group.index}`,
-      pageId,
-      instagramUserId,
-      link: uploadJob.destinationUrl,
-      message: uploadJob.primaryText,
-      headline: uploadJob.headline,
-      description: uploadJob.description,
-      callToAction: uploadJob.cta,
-      imageHashes: { square: hashes.square, story: hashes.story, landscape: hashes.landscape },
-    });
+    const result = await this.metaApi.createAdCreative(
+      accessToken,
+      uploadJob.metaAccount.metaAccountId,
+      creativeParams,
+    );
 
     await this.prisma.metaCreative.upsert({
       where: { creativeGroupId },

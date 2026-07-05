@@ -14,8 +14,17 @@ interface JobSocketData {
   orgId?: string;
 }
 
+function resolveWsCorsOrigin(): boolean | string[] {
+  const configured = process.env.CORS_ORIGIN?.split(',').map((o) => o.trim()).filter(Boolean);
+  if ((process.env.NODE_ENV ?? 'development') === 'development') {
+    // ngrok URLs change often in local dev — reflect the request origin.
+    return true;
+  }
+  return configured?.length ? configured : ['http://localhost:3000'];
+}
+
 @WebSocketGateway({
-  cors: { origin: process.env.CORS_ORIGIN?.split(',') ?? ['http://localhost:3000'], credentials: true },
+  cors: { origin: resolveWsCorsOrigin(), credentials: true },
   namespace: '/jobs',
 })
 export class JobProgressGateway implements OnGatewayConnection {

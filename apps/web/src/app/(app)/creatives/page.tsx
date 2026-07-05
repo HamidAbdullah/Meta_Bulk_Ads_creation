@@ -243,7 +243,7 @@ export default function CreativesPage() {
                   <CardContent className="space-y-3 text-sm">
                     {c.performance && c.performance.spend > 0 && (
                       <div className="text-xs text-muted-foreground">
-                        CTR {c.performance.ctr.toFixed(2)}% · Spend ${c.performance.spend.toFixed(2)}
+                        CTR {(c.performance.ctr ?? 0).toFixed(2)}% · Spend ${(c.performance.spend ?? 0).toFixed(2)}
                       </div>
                     )}
                     <div className="flex flex-wrap gap-1.5">

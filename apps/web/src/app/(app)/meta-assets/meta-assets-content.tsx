@@ -17,6 +17,8 @@ import {
   XCircle,
 } from 'lucide-react';
 import { api } from '@/lib/api';
+import { queryKeys, withMetaAccountParam } from '@/lib/query-keys';
+import { isMetaAccountDbId } from '@/lib/meta-account-id';
 import { META_LOGIN_REQUIRED_SCOPES } from '@bulk-ads/shared';
 import { useAuthStore } from '@/stores/auth-store';
 import { toast } from '@/components/ui/sonner';
@@ -439,23 +441,78 @@ export default function MetaAssetsContent() {
     staleTime: 0,
   });
 
-  const { data: pages = [] } = useQuery({
-    queryKey: ['meta-pages'],
+  const selectedAccount =
+    accounts.find((a) => a.isSelected) ?? accounts[0] ?? null;
+  const selectedAccountId =
+    selectedAccount && isMetaAccountDbId(selectedAccount.id) ? selectedAccount.id : null;
+
+  const {
+    data: pages = [],
+    isLoading: pagesLoading,
+    isFetching: pagesFetching,
+  } = useQuery({
+    queryKey: queryKeys.metaPages(selectedAccountId),
     queryFn: () =>
       api.get<Array<{ id: string; pageId: string; name: string | null; isSelected: boolean }>>(
-        '/meta/pages',
+        withMetaAccountParam('/meta/pages', selectedAccountId),
         authToken,
       ),
-    enabled: Boolean(authToken),
+    enabled: Boolean(authToken && selectedAccountId),
+    staleTime: 0,
   });
 
-  const { data: instagram = [] } = useQuery({
-    queryKey: ['meta-instagram'],
+  const {
+    data: instagram = [],
+    isLoading: instagramLoading,
+    isFetching: instagramFetching,
+  } = useQuery({
+    queryKey: queryKeys.metaInstagram(selectedAccountId),
     queryFn: () =>
       api.get<
         Array<{ id: string; instagramId: string; username: string | null; isSelected: boolean }>
-      >('/meta/instagram', authToken),
-    enabled: Boolean(authToken),
+      >(withMetaAccountParam('/meta/instagram', selectedAccountId), authToken),
+    enabled: Boolean(authToken && selectedAccountId),
+    staleTime: 0,
+  });
+
+  useEffect(() => {
+    if (!selectedAccount) return;
+    console.log('[Assets]', {
+      account: selectedAccount.accountName ?? selectedAccount.metaAccountId,
+      metaAccountId: selectedAccountId,
+      pagesLoaded: pages.length,
+      instagramLoaded: instagram.length,
+      pagesFetching,
+      instagramFetching,
+    });
+  }, [
+    selectedAccount,
+    selectedAccountId,
+    pages.length,
+    instagram.length,
+    pagesFetching,
+    instagramFetching,
+  ]);
+
+  const selectAsset = useMutation({
+    mutationFn: (payload: { pageId?: string; instagramId?: string }) => {
+      if (!selectedAccountId) {
+        return Promise.reject(new Error('Select an ad account first'));
+      }
+      return api.post(
+        '/meta/select-account',
+        { metaAccountId: selectedAccountId, ...payload },
+        authToken,
+      );
+    },
+    onSuccess: () => {
+      if (selectedAccountId) {
+        qc.invalidateQueries({ queryKey: queryKeys.metaPages(selectedAccountId) });
+        qc.invalidateQueries({ queryKey: queryKeys.metaInstagram(selectedAccountId) });
+      }
+      qc.invalidateQueries({ queryKey: ['meta-validate-launch-assets'] });
+    },
+    onError: (err) => toast.error(err instanceof Error ? err.message : 'Selection failed'),
   });
 
   const { data: businesses = [] } = useQuery({
@@ -606,55 +663,104 @@ export default function MetaAssetsContent() {
 
         {/* ── Pages & IG ── */}
         <TabsContent value="assets" className="space-y-4">
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-lg flex items-center gap-2">
-                <LayoutGrid className="h-4 w-4" />
-                Facebook Pages
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              {pages.length === 0 ? (
-                <p className="text-sm text-muted-foreground">No pages synced yet.</p>
-              ) : (
-                <ul className="space-y-2">
-                  {pages.map((p) => (
-                    <li
-                      key={p.id}
-                      className="flex justify-between text-sm border rounded-lg px-3 py-2"
-                    >
-                      <span>{p.name ?? p.pageId}</span>
-                      {p.isSelected && (
-                        <span className="text-xs text-[#1877F2] font-medium">Selected</span>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </CardContent>
-          </Card>
+          {!selectedAccount ? (
+            <Card>
+              <CardContent className="py-8 text-center text-sm text-muted-foreground">
+                Select an ad account on the Ad accounts tab to load Pages and Instagram for that
+                account.
+              </CardContent>
+            </Card>
+          ) : (
+            <>
+              <p className="text-xs text-muted-foreground rounded-lg border bg-muted/30 px-3 py-2">
+                Showing assets assigned to{' '}
+                <span className="font-medium text-foreground">
+                  {selectedAccount.accountName ?? `act_${selectedAccount.metaAccountId}`}
+                </span>{' '}
+                via Meta promote_pages and instagram_accounts.
+              </p>
 
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-lg flex items-center gap-2">
-                <div className="h-4 w-4 rounded-sm bg-gradient-to-tr from-yellow-400 via-pink-500 to-purple-600" />
-                Instagram accounts
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              {instagram.length === 0 ? (
-                <p className="text-sm text-muted-foreground">No Instagram accounts linked.</p>
-              ) : (
-                <ul className="space-y-2">
-                  {instagram.map((ig) => (
-                    <li key={ig.id} className="text-sm border rounded-lg px-3 py-2">
-                      @{ig.username ?? ig.instagramId}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </CardContent>
-          </Card>
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-lg flex items-center gap-2">
+                    <LayoutGrid className="h-4 w-4" />
+                    Facebook Pages
+                  </CardTitle>
+                </CardHeader>
+                <CardContent>
+                  {pagesLoading || pagesFetching ? (
+                    <Skeleton className="h-24 w-full" />
+                  ) : pages.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">
+                      No Pages assigned to this ad account.
+                    </p>
+                  ) : (
+                    <ul className="space-y-2">
+                      {pages.map((p) => (
+                        <li key={p.id}>
+                          <button
+                            type="button"
+                            disabled={selectAsset.isPending}
+                            onClick={() => selectAsset.mutate({ pageId: p.id })}
+                            className={`w-full flex justify-between items-center text-sm border rounded-lg px-3 py-2 text-left transition-colors ${
+                              p.isSelected
+                                ? 'border-primary bg-primary/5 ring-1 ring-primary/20'
+                                : 'hover:bg-muted/50'
+                            }`}
+                          >
+                            <span>{p.name ?? p.pageId}</span>
+                            {p.isSelected && (
+                              <span className="text-xs text-[#1877F2] font-medium">Selected</span>
+                            )}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-lg flex items-center gap-2">
+                    <div className="h-4 w-4 rounded-sm bg-gradient-to-tr from-yellow-400 via-pink-500 to-purple-600" />
+                    Instagram accounts
+                  </CardTitle>
+                </CardHeader>
+                <CardContent>
+                  {instagramLoading || instagramFetching ? (
+                    <Skeleton className="h-24 w-full" />
+                  ) : instagram.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">
+                      No Instagram accounts assigned to this ad account.
+                    </p>
+                  ) : (
+                    <ul className="space-y-2">
+                      {instagram.map((ig) => (
+                        <li key={ig.id}>
+                          <button
+                            type="button"
+                            disabled={selectAsset.isPending}
+                            onClick={() => selectAsset.mutate({ instagramId: ig.id })}
+                            className={`w-full flex justify-between items-center text-sm border rounded-lg px-3 py-2 text-left transition-colors ${
+                              ig.isSelected
+                                ? 'border-primary bg-primary/5 ring-1 ring-primary/20'
+                                : 'hover:bg-muted/50'
+                            }`}
+                          >
+                            <span>@{ig.username ?? ig.instagramId}</span>
+                            {ig.isSelected && (
+                              <span className="text-xs text-[#1877F2] font-medium">Selected</span>
+                            )}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </CardContent>
+              </Card>
+            </>
+          )}
 
           <Card>
             <CardHeader>

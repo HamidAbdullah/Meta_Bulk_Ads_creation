@@ -3,6 +3,7 @@ import { Job, Queue } from 'bullmq';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import { QUEUE_NAMES } from '@bulk-ads/shared';
+import { metaQueueConfig } from '../../../config/meta-queue.config';
 import { PrismaService } from '../../../prisma/prisma.service';
 
 interface RetryPayload {
@@ -10,7 +11,7 @@ interface RetryPayload {
   creativeGroupId: string;
 }
 
-@Processor(QUEUE_NAMES.RETRY, { concurrency: 3 })
+@Processor(QUEUE_NAMES.RETRY, { concurrency: metaQueueConfig.retryConcurrency })
 export class RetryProcessor extends WorkerHost {
   private readonly logger = new Logger(RetryProcessor.name);
 

@@ -1,10 +1,13 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { JobStatus } from '@prisma/client';
+import { metaQueueConfig } from '../../config/meta-queue.config';
 import { PrismaService } from '../../prisma/prisma.service';
 import { JobPipelineService } from './job-pipeline.service';
 import { JobLogService } from '../jobs/job-log.service';
+import { MetaRateLimitManager } from '../meta/meta-rate-limit-manager.service';
+import { MetaAssetValidationService } from '../meta/meta-asset-validation.service';
 
-const SYNC_PARALLEL = 5;
+const SYNC_PARALLEL = metaQueueConfig.syncParallel;
 
 @Injectable()
 export class SyncQueueOrchestratorService {
@@ -15,9 +18,46 @@ export class SyncQueueOrchestratorService {
     private prisma: PrismaService,
     private pipeline: JobPipelineService,
     private jobLog: JobLogService,
+    private rateLimit: MetaRateLimitManager,
+    private metaAssetValidation: MetaAssetValidationService,
   ) {}
 
   async startJob(jobId: string) {
+    const uploadJob = await this.prisma.uploadJob.findUnique({
+      where: { id: jobId },
+      include: { metaAccount: true },
+    });
+    if (!uploadJob?.organizationId) {
+      throw new Error(`Upload job ${jobId} not found`);
+    }
+
+    const assetValidation = await this.metaAssetValidation.validateForLaunch(
+      uploadJob.organizationId,
+      uploadJob.metaAccountId,
+    );
+    if (!assetValidation.valid) {
+      await this.prisma.uploadJob.update({
+        where: { id: jobId },
+        data: {
+          status: JobStatus.FAILED,
+          lastError: assetValidation.message,
+        },
+      });
+      await this.jobLog.log(jobId, assetValidation.message, {
+        category: 'launch',
+        level: 'ERROR',
+        metadata: { code: assetValidation.code, checks: assetValidation.checks },
+      });
+      throw new Error(assetValidation.message);
+    }
+
+    const metaAccountId = uploadJob.metaAccount?.metaAccountId;
+    if (metaAccountId && !this.rateLimit.canAcceptNewJobs(metaAccountId)) {
+      throw new ServiceUnavailableException(
+        `Meta ad account ${metaAccountId} is at critical usage. Job launch is temporarily blocked until usage drops.`,
+      );
+    }
+
     const groups = await this.prisma.creativeGroup.findMany({
       where: { uploadJobId: jobId },
       select: { id: true },

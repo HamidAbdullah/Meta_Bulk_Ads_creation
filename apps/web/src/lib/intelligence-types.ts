@@ -3,20 +3,45 @@ export type DatePreset =
   | 'last_3d'
   | 'last_7d'
   | 'last_14d'
-  | 'last_15d'
+  | 'last_28d'
   | 'last_30d'
+  | 'last_90d'
   | 'custom';
 
-export type ApiDatePreset = Exclude<DatePreset, 'custom'> | 'last_14d';
+/** Values accepted by Meta Marketing / Page Insights date_preset parameter. */
+export type ApiDatePreset =
+  | 'today'
+  | 'last_3d'
+  | 'last_7d'
+  | 'last_14d'
+  | 'last_28d'
+  | 'last_30d'
+  | 'last_90d';
 
-export const DATE_PRESETS: { value: DatePreset; label: string; apiPreset?: ApiDatePreset }[] = [
+export const DATE_PRESETS: { value: DatePreset; label: string; apiPreset: ApiDatePreset }[] = [
   { value: 'today', label: 'Today', apiPreset: 'today' },
   { value: 'last_3d', label: 'Last 3 Days', apiPreset: 'last_3d' },
   { value: 'last_7d', label: '7 Days', apiPreset: 'last_7d' },
-  { value: 'last_15d', label: 'Last 15 Days', apiPreset: 'last_15d' },
+  { value: 'last_14d', label: 'Last 14 Days', apiPreset: 'last_14d' },
+  { value: 'last_28d', label: 'Last 28 Days', apiPreset: 'last_28d' },
   { value: 'last_30d', label: 'Last 30 Days', apiPreset: 'last_30d' },
-  { value: 'custom', label: 'Custom Range' },
+  { value: 'last_90d', label: 'Last 90 Days', apiPreset: 'last_90d' },
+  { value: 'custom', label: 'Custom Range', apiPreset: 'last_7d' },
 ];
+
+/** @deprecated UI-only alias — maps to Meta-supported last_14d */
+export const LEGACY_DATE_PRESET_ALIASES: Record<string, ApiDatePreset> = {
+  last_15d: 'last_14d',
+};
+
+export function normalizeApiDatePreset(preset: string): ApiDatePreset {
+  if (LEGACY_DATE_PRESET_ALIASES[preset]) return LEGACY_DATE_PRESET_ALIASES[preset];
+  const found = DATE_PRESETS.find((p) => p.value === preset);
+  if (found && found.value !== 'custom') return found.apiPreset;
+  const apiValues = new Set(DATE_PRESETS.map((p) => p.apiPreset));
+  if (apiValues.has(preset as ApiDatePreset)) return preset as ApiDatePreset;
+  return 'last_7d';
+}
 
 export type DateFilterValue =
   | { mode: 'preset'; preset: ApiDatePreset }
@@ -29,11 +54,8 @@ export function toDateFilterQuery(filter: DateFilterValue): Record<string, strin
   return { datePreset: filter.preset };
 }
 
-export function presetToApiPreset(preset: DatePreset): ApiDatePreset {
-  const found = DATE_PRESETS.find((p) => p.value === preset);
-  if (found?.apiPreset) return found.apiPreset;
-  if (preset === 'last_14d') return 'last_14d';
-  return 'last_7d';
+export function presetToApiPreset(preset: DatePreset | string): ApiDatePreset {
+  return normalizeApiDatePreset(preset);
 }
 
 export type AiInsightImpact = 'high' | 'medium' | 'warning' | 'info';
