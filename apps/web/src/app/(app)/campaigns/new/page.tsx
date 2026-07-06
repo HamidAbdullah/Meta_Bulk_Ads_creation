@@ -19,6 +19,7 @@ import {
 } from '@bulk-ads/shared';
 import { ADSET_BUDGET_SHARING_OPTIONS } from '@/lib/campaign-ui';
 import { api } from '@/lib/api';
+import { queryKeys } from '@/lib/query-keys';
 import { useAuthStore } from '@/stores/auth-store';
 import { useMetaStore } from '@/stores/meta-store';
 import { Button } from '@/components/ui/button';
@@ -156,7 +157,7 @@ export default function CampaignBuilderPage() {
       return campaign;
     },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['platform-campaigns'] });
+      qc.invalidateQueries({ queryKey: ['campaigns'] });
       router.push('/campaigns');
     },
     onError: (e: Error) => setError(e.message),

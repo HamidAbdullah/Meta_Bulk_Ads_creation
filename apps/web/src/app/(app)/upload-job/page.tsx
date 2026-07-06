@@ -21,6 +21,7 @@ import { REQUIRED_FOLDERS, isMessagingTargeting, validateWebsiteTrafficAdCompati
 import { MetaLaunchAssetValidationCard } from '@/components/meta/meta-launch-asset-validation-card';
 import type { MetaLaunchAssetValidation } from '@/lib/meta-launch-validation-types';
 import { ApiError } from '@/lib/api';
+import { queryKeys } from '@/lib/query-keys';
 
 const STEPS = [
   'Media Type',
@@ -29,8 +30,6 @@ const STEPS = [
   'Ad Set',
   'Ad Content',
   'Upload Folder',
-  'Validation',
-  'Review',
   'Launch',
 ];
 
@@ -59,6 +58,12 @@ function UploadJobWizard() {
       router.replace('/upload-job');
     }
   }, [searchParams, router]);
+
+  useEffect(() => {
+    if (w.step > WIZARD_MAX_STEP) {
+      w.setField('step', WIZARD_MAX_STEP);
+    }
+  }, [w.step, w.setField]);
 
   useEffect(() => {
     if (!w.jobId || !token) return;
@@ -141,14 +146,6 @@ function UploadJobWizard() {
   });
 
   useEffect(() => {
-    if (launchAssetValidation) {
-      console.log('[validate-launch-assets]', {
-        valid: launchAssetValidation.valid,
-        placementMode: launchAssetValidation.placementMode,
-        requiresInstagram: launchAssetValidation.requiresInstagram,
-        code: launchAssetValidation.valid === false ? launchAssetValidation.code : undefined,
-      });
-    }
     if (launchAssetValidation && !launchAssetValidation.valid) {
       setLaunchAssetError(launchAssetValidation);
     } else if (launchAssetValidation?.valid) {
@@ -158,26 +155,13 @@ function UploadJobWizard() {
 
   const assetsReadyForLaunch = launchAssetValidation?.valid === true;
 
-  const { data: metaStatus } = useQuery({
-    queryKey: ['meta-status'],
-    queryFn: () =>
-      api.get<{
-        instagram: {
-          ready: boolean;
-          instagramUserId: string | null;
-          instagramUsername?: string;
-          message?: string;
-        };
-      }>('/meta/status', token),
-    enabled: w.step >= 2 && !!token,
-  });
-
   const syncCampaigns = useMutation({
     mutationFn: () =>
       api.post(`/meta/accounts/${w.metaAccountId}/sync-campaigns`, undefined, token),
     onSuccess: () => {
       setSyncError('');
-      qc.invalidateQueries({ queryKey: ['campaigns', w.metaAccountId] });
+      qc.invalidateQueries({ queryKey: queryKeys.metaAccountCampaigns(w.metaAccountId) });
+      qc.invalidateQueries({ queryKey: ['campaigns'] });
     },
     onError: (e: Error) => setSyncError(e.message),
   });
@@ -187,7 +171,7 @@ function UploadJobWizard() {
     isFetched: campaignsFetched,
     isLoading: campaignsLoading,
   } = useQuery({
-    queryKey: ['campaigns', w.metaAccountId],
+    queryKey: queryKeys.metaAccountCampaigns(w.metaAccountId),
     queryFn: () =>
       api.get<{ id: string; name: string; objective?: string | null }[]>(
         `/meta/accounts/${w.metaAccountId}/campaigns`,
@@ -449,45 +433,11 @@ function UploadJobWizard() {
                 ))}
               </select>
             </div>
-            {launchAssetValidation && !launchAssetValidation.requiresInstagram && (
-              <p className="text-sm text-muted-foreground rounded-md border bg-muted/30 px-3 py-2">
-                Instagram validation skipped because placement mode is Facebook Only.
-              </p>
-            )}
-            {launchAssetValidation?.requiresInstagram &&
-              metaStatus &&
-              !metaStatus.instagram.ready &&
-              !launchAssetValidationLoading &&
-              !assetsReadyForLaunch && (
-              <div className="rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
-                <p className="font-medium text-amber-700">Instagram account required</p>
-                <p className="text-muted-foreground mt-1">
-                  {metaStatus.instagram.message ??
-                    'Link an Instagram Business account to your Facebook Page, or set META_CREATIVE_PLACEMENT_MODE=facebook_only in apps/api/.env'}
-                </p>
-              </div>
-            )}
-            {launchAssetValidation && !launchAssetValidation.requiresInstagram && assetsReadyForLaunch && (
-              <p className="text-sm text-green-600">
-                Facebook-only mode — Page and ad account are ready. Instagram is not required.
-              </p>
-            )}
             <MetaLaunchAssetValidationCard
+              compact
               validation={launchAssetError ?? launchAssetValidation ?? null}
               loading={launchAssetValidationLoading && !!w.metaAccountId}
             />
-            {launchAssetValidation?.requiresInstagram &&
-              metaStatus?.instagram.ready &&
-              assetsReadyForLaunch && (
-              <p className="text-sm text-green-600">
-                Instagram ready
-                {metaStatus.instagram.instagramUsername
-                  ? `: @${metaStatus.instagram.instagramUsername}`
-                  : metaStatus.instagram.instagramUserId
-                    ? ` (ID: ${metaStatus.instagram.instagramUserId})`
-                    : ''}
-              </p>
-            )}
             <div className="flex gap-2">
               <Button variant="outline" onClick={w.prevStep}>Back</Button>
               <Button
@@ -762,110 +712,48 @@ function UploadJobWizard() {
       {w.step === 7 && report && (
         <Card>
           <CardHeader>
-            <CardTitle>Step 7: Validation Report</CardTitle>
+            <CardTitle>Step 7: Launch bulk upload</CardTitle>
           </CardHeader>
-          <CardContent className="space-y-2 max-h-96 overflow-auto">
-            <p className={report.valid ? 'text-green-600 font-medium' : 'text-destructive font-medium'}>
-              {report.valid ? 'All creatives valid' : 'Validation failed — fix issues before launch'}
+          <CardContent className="space-y-4">
+            <div className="grid sm:grid-cols-2 gap-4 text-sm">
+              <div className="rounded-lg border p-3 bg-muted/20">
+                <p className="text-xs text-muted-foreground">Campaign</p>
+                <p className="font-medium">{selectedCampaign?.name ?? '—'}</p>
+              </div>
+              <div className="rounded-lg border p-3 bg-muted/20">
+                <p className="text-xs text-muted-foreground">Ad set</p>
+                <p className="font-medium">
+                  {selectedAdSet?.name ?? adSets?.find((a) => a.id === w.adSetId)?.name ?? '—'}
+                </p>
+              </div>
+            </div>
+            <div className="rounded-lg border p-3 text-sm bg-muted/20 space-y-1">
+              <p>
+                <span className="text-muted-foreground">Creatives:</span>{' '}
+                <strong>{report.validCount}</strong> of {report.totalCreatives}
+              </p>
+              <p>
+                <span className="text-muted-foreground">Publish:</span>{' '}
+                <strong>{w.publishStatus === 'PUBLISH' ? 'Live' : 'Draft'}</strong>
+              </p>
+            </div>
+            <p className={report.valid ? 'text-green-600 font-medium text-sm' : 'text-destructive font-medium text-sm'}>
+              {report.valid ? 'All creatives passed validation' : 'Fix validation issues before launching'}
             </p>
-            {report.objectiveMessage && (
-              <p className="text-sm text-destructive font-medium">{report.objectiveMessage}</p>
-            )}
-            <p className="text-sm">Total: {report.totalCreatives} | Valid: {report.validCount} | Invalid: {report.invalidCount}</p>
-            {report.issues.length > 0 && (
-              <div className="text-sm space-y-1 border rounded-md p-3 bg-muted/30">
-                {report.issues.slice(0, 20).map((issue, i) => (
+            {!report.valid && report.issues.length > 0 && (
+              <div className="text-sm space-y-1 border rounded-md p-3 bg-muted/30 max-h-48 overflow-auto">
+                {report.issues.slice(0, 10).map((issue, i) => (
                   <p key={`${issue.code}-${issue.creativeIndex}-${i}`} className="text-destructive">
                     {issue.message}
                   </p>
                 ))}
-                {report.issues.length > 20 && (
-                  <p className="text-xs text-muted-foreground">...and {report.issues.length - 20} more issues</p>
+                {report.issues.length > 10 && (
+                  <p className="text-xs text-muted-foreground">…and {report.issues.length - 10} more</p>
                 )}
               </div>
             )}
-            {report.creatives.slice(0, 100).map((c) => (
-              <div key={c.index} className="text-sm border-b py-1">
-                {c.valid ? '✓' : '✗'} Creative {c.index}
-                {c.issues.length > 0 && <span className="text-destructive ml-2">{c.issues.join(', ')}</span>}
-              </div>
-            ))}
-            {report.creatives.length > 100 && <p className="text-xs text-muted-foreground">...and {report.creatives.length - 100} more</p>}
-            <div className="flex gap-2 pt-4">
-              <Button variant="outline" onClick={w.prevStep}>Back</Button>
-              <Button onClick={w.nextStep} disabled={!report.valid}>Next</Button>
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {w.step === 8 && report && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Step 8: Review &amp; confirm</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="grid sm:grid-cols-2 gap-4 text-sm">
-              <div className="rounded-lg border p-4 space-y-2 bg-muted/20">
-                <p className="font-semibold">Campaign</p>
-                <p>{selectedCampaign?.name ?? '—'}</p>
-                <p className="text-muted-foreground text-xs">Objective: {selectedCampaign?.objective ?? '—'}</p>
-              </div>
-              <div className="rounded-lg border p-4 space-y-2 bg-muted/20">
-                <p className="font-semibold">Ad set</p>
-                <p>{selectedAdSet?.name ?? adSets?.find((a) => a.id === w.adSetId)?.name ?? '—'}</p>
-                {selectedAdSet?.optimizationGoal && (
-                  <p className="text-muted-foreground text-xs">
-                    Optimization: {selectedAdSet.optimizationGoal}
-                    {selectedAdSet.destinationType ? ` · ${selectedAdSet.destinationType}` : ''}
-                  </p>
-                )}
-              </div>
-            </div>
-            <div className="rounded-lg border p-4 space-y-2 text-sm bg-muted/20">
-              <p className="font-semibold">Ads summary</p>
-              <p>Creative count: <strong>{report.totalCreatives}</strong></p>
-              <p>Estimated ads: <strong>{report.validCount}</strong></p>
-              <p>Destination: <strong>{w.destinationUrl}</strong></p>
-              <p>CTA: <strong>{w.cta}</strong></p>
-              <p>Publish mode: <strong>{w.publishStatus === 'PUBLISH' ? 'Publish live' : 'Save as draft'}</strong></p>
-            </div>
-            <div className="rounded-lg border p-4 text-sm">
-              <p className="font-semibold mb-2">Validation report</p>
-              <p className={report.valid ? 'text-green-600' : 'text-destructive'}>
-                {report.valid ? 'All checks passed' : 'Fix validation issues before launch'}
-              </p>
-              {report.objectiveMessage && (
-                <p className="text-destructive mt-2">{report.objectiveMessage}</p>
-              )}
-            </div>
             <MetaLaunchAssetValidationCard
-              validation={launchAssetError ?? launchAssetValidation ?? null}
-              loading={launchAssetValidationLoading}
-              className="mt-2"
-            />
-            <p className="text-xs text-muted-foreground">
-              By launching, you confirm this bulk upload will create ads on Meta using the settings above.
-            </p>
-            <div className="flex gap-2">
-              <Button variant="outline" onClick={w.prevStep}>Back</Button>
-              <Button
-                onClick={w.nextStep}
-                disabled={!report.valid || launchAssetValidationLoading || !assetsReadyForLaunch}
-              >
-                Confirm &amp; continue
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {w.step === 9 && (
-        <Card>
-          <CardHeader><CardTitle>Step 9: Launch upload</CardTitle></CardHeader>
-          <CardContent className="space-y-4">
-            <p>Ready to process {report?.totalCreatives ?? 0} creatives.</p>
-            <MetaLaunchAssetValidationCard
+              compact
               validation={launchAssetError ?? launchAssetValidation ?? null}
               loading={launchAssetValidationLoading}
             />
@@ -873,6 +761,7 @@ function UploadJobWizard() {
             <div className="flex gap-2">
               <Button variant="outline" onClick={w.prevStep}>Back</Button>
               <Button
+                className="bg-[#1877F2] hover:bg-[#166fe0]"
                 onClick={() => {
                   setFormError('');
                   void refetchLaunchAssetValidation().then(({ data }) => {
@@ -886,12 +775,12 @@ function UploadJobWizard() {
                 }}
                 disabled={
                   launch.isPending ||
-                  !report?.valid ||
+                  !report.valid ||
                   launchAssetValidationLoading ||
                   !assetsReadyForLaunch
                 }
               >
-                {launch.isPending ? 'Launching...' : 'Launch bulk upload'}
+                {launch.isPending ? 'Launching…' : 'Launch bulk upload'}
               </Button>
             </div>
           </CardContent>

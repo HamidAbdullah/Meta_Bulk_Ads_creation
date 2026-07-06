@@ -100,6 +100,10 @@ export class CampaignsService {
         },
         syncedAt: new Date(),
       },
+      include: {
+        metaAccount: { select: { accountName: true, metaAccountId: true } },
+        _count: { select: { adSets: true, uploadJobs: true } },
+      },
     });
   }
 

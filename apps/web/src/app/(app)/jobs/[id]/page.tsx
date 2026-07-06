@@ -28,7 +28,15 @@ export default function JobDetailPage({ params }: { params: Promise<{ id: string
         createdAds: number;
         failedAds: number;
       }>(`/jobs/${id}`, token),
-    refetchInterval: 5000,
+    enabled: Boolean(token),
+    refetchInterval: (query) => {
+      const status = query.state.data?.status;
+      if (!status || ['COMPLETED', 'FAILED', 'PARTIALLY_FAILED', 'CANCELLED'].includes(status)) {
+        return false;
+      }
+      return 5000;
+    },
+    retry: 2,
   });
 
   const cancel = useMutation({

@@ -26,7 +26,7 @@ type CampaignRow = {
   objective: string | null;
   source: string;
   budgetStrategy: string | null;
-  metaAccount: { accountName: string; metaAccountId: string };
+  metaAccount: { accountName: string | null; metaAccountId: string } | null;
   _count: { adSets: number; uploadJobs: number };
 };
 
@@ -44,7 +44,7 @@ function filterCampaigns(
   let result = items.filter((c) => {
     const display = mapCampaignDisplayStatus(c.status, c.source);
     if (tab !== 'all' && display !== tab) return false;
-    if (q && !c.name.toLowerCase().includes(q) && !c.metaAccount.accountName?.toLowerCase().includes(q)) {
+    if (q && !c.name.toLowerCase().includes(q) && !c.metaAccount?.accountName?.toLowerCase().includes(q)) {
       return false;
     }
     return true;
@@ -189,7 +189,7 @@ export default function CampaignsPage() {
                     <DisplayStatusBadge status={display} />
                   </div>
                   <CardDescription className="text-xs truncate">
-                    {c.metaAccount.accountName}
+                    {c.metaAccount?.accountName ?? 'Ad account'}
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-3 text-sm">
@@ -201,8 +201,8 @@ export default function CampaignsPage() {
                     )}
                   </div>
                   <div className="flex justify-between text-muted-foreground text-xs">
-                    <span>{c._count.adSets} ad sets</span>
-                    <span>{c._count.uploadJobs} upload jobs</span>
+                    <span>{c._count?.adSets ?? 0} ad sets</span>
+                    <span>{c._count?.uploadJobs ?? 0} upload jobs</span>
                   </div>
                 </CardContent>
               </Card>

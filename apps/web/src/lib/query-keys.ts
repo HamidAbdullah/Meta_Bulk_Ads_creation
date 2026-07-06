@@ -8,6 +8,8 @@ export const queryKeys = {
   metaPages: (accountId: string | null) => ['meta-pages', accountId ?? 'none'] as const,
   metaInstagram: (accountId: string | null) => ['meta-instagram', accountId ?? 'none'] as const,
   campaigns: (accountId: string | null) => ['campaigns', accountId ?? 'all'] as const,
+  /** Slim campaign list for upload wizard — do not share key with `campaigns`. */
+  metaAccountCampaigns: (accountId: string) => ['meta-account-campaigns', accountId] as const,
   jobs: (accountId: string | null, page: number, status?: string, search?: string) =>
     ['jobs', accountId ?? 'all', page, status ?? 'all', search ?? ''] as const,
   creatives: (accountId: string | null, page: number, segments = 'all', dateKey = 'last_7d') =>
