@@ -109,6 +109,7 @@ export type GrowthHubResponse =
         cpm: number;
         reach: number;
         frequency: number;
+        linkClicks?: number;
       };
       daily: Array<{ date: string; spend: number; impressions: number; clicks: number }>;
       campaigns: Array<{
@@ -181,6 +182,17 @@ export function formatCompact(n: number): string {
   return String(Math.round(n));
 }
 
+/** Safe integer display — handles undefined/null from cached API payloads. */
+export function formatCount(n?: number | null): string {
+  const value = typeof n === 'number' && Number.isFinite(n) ? n : 0;
+  return value.toLocaleString();
+}
+
+export function formatPercent(n?: number | null, digits = 2): string {
+  const value = typeof n === 'number' && Number.isFinite(n) ? n : 0;
+  return `${value.toFixed(digits)}%`;
+}
+
 export function formatSpend(n: number, currency = 'USD'): string {
   try {
     return new Intl.NumberFormat(undefined, {
@@ -192,4 +204,44 @@ export function formatSpend(n: number, currency = 'USD'): string {
   } catch {
     return `${currency} ${n.toFixed(2)}`;
   }
+}
+
+/** Shorter currency for dense grids and chart axes (avoids clipping). */
+export function formatSpendCompact(n: number, currency = 'USD'): string {
+  try {
+    if (n >= 1_000_000) {
+      return new Intl.NumberFormat(undefined, {
+        style: 'currency',
+        currency,
+        notation: 'compact',
+        maximumFractionDigits: 1,
+      }).format(n);
+    }
+    if (n >= 10_000) {
+      return new Intl.NumberFormat(undefined, {
+        style: 'currency',
+        currency,
+        maximumFractionDigits: 0,
+      }).format(n);
+    }
+    return new Intl.NumberFormat(undefined, {
+      style: 'currency',
+      currency,
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 2,
+    }).format(n);
+  } catch {
+    return `${currency} ${formatCompact(n)}`;
+  }
+}
+
+export function formatChartAxisValue(
+  value: number,
+  kind: 'currency' | 'number',
+  currency = 'USD',
+): string {
+  if (kind === 'currency') return formatSpendCompact(value, currency);
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
+  if (value >= 10_000) return `${(value / 1_000).toFixed(1)}K`;
+  return String(Math.round(value));
 }

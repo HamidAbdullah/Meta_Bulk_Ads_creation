@@ -176,7 +176,6 @@ model User {
   refreshTokens       RefreshToken[]
   organizationMembers OrganizationMember[]
   facebookAccounts    FacebookAccount[]
-  metaAppSettings     UserMetaAppSettings?
   metaAccounts        MetaAccount[]
   metaBusinesses      MetaBusiness[]
   uploadJobs          UploadJob[]
@@ -230,18 +229,6 @@ model RefreshToken {
   @@index([userId])
   @@index([expiresAt])
   @@map("refresh_tokens")
-}
-
-model UserMetaAppSettings {
-  id                     String   @id @default(uuid())
-  userId                 String   @unique @map("user_id")
-  user                   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  metaAppId              String   @map("meta_app_id")
-  metaAppSecretEncrypted String   @map("meta_app_secret_encrypted")
-  createdAt              DateTime @default(now()) @map("created_at")
-  updatedAt              DateTime @updatedAt @map("updated_at")
-
-  @@map("user_meta_app_settings")
 }
 
 model FacebookAccount {

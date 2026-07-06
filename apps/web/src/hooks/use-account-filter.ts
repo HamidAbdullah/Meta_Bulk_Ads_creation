@@ -6,7 +6,7 @@ import { api } from '@/lib/api';
 import { isMetaAccountDbId } from '@/lib/meta-account-id';
 import { useAuthStore } from '@/stores/auth-store';
 import { useMetaStore } from '@/stores/meta-store';
-import { queryKeys } from '@/lib/query-keys';
+import { queryKeys, isAccountScopedQueryKey } from '@/lib/query-keys';
 
 export type MetaAccountRow = {
   id: string;
@@ -75,12 +75,16 @@ export function useAccountFilter() {
       ? 'All accounts'
       : activeAccount?.accountName ?? `Account ${activeAccount?.metaAccountId ?? ''}`;
 
-  const invalidateAccountScoped = useCallback(() => {
-    qc.invalidateQueries({ queryKey: ['campaigns'] });
-    qc.invalidateQueries({ queryKey: ['jobs'] });
-    qc.invalidateQueries({ queryKey: ['creatives'] });
-    qc.invalidateQueries({ queryKey: ['dashboard'] });
+  const clearAccountCache = useCallback(() => {
+    qc.removeQueries({
+      predicate: (q) => isAccountScopedQueryKey(q.queryKey),
+    });
   }, [qc]);
+
+  const invalidateAccountScoped = useCallback(() => {
+    clearAccountCache();
+    void qc.invalidateQueries({ queryKey: queryKeys.metaAccounts() });
+  }, [qc, clearAccountCache]);
 
   const selectFilter = useMutation({
     mutationFn: async (value: string) => {
@@ -98,11 +102,6 @@ export function useAccountFilter() {
     },
     onSuccess: () => {
       invalidateAccountScoped();
-      qc.invalidateQueries({ queryKey: queryKeys.metaAccounts() });
-      qc.invalidateQueries({ queryKey: queryKeys.metaStatus() });
-      qc.invalidateQueries({ queryKey: ['meta-pages'] });
-      qc.invalidateQueries({ queryKey: ['meta-instagram'] });
-      qc.invalidateQueries({ queryKey: ['meta-validate-launch-assets'] });
     },
   });
 
@@ -114,5 +113,6 @@ export function useAccountFilter() {
     activeAccount,
     selectFilter,
     invalidateAccountScoped,
+    clearAccountCache,
   };
 }

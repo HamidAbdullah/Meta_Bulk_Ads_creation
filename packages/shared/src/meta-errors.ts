@@ -14,11 +14,11 @@ const RULES: Array<{
   {
     match: (t) => isAppCredentialsMismatchText(t),
     error: {
-      title: 'Meta app mismatch',
-      message: 'This access token was generated for a different Meta app.',
-      fix: 'Generate the token from the same Meta app configured in the backend Meta App ID and App Secret.',
-      code: 'APP_CREDENTIALS_MISMATCH',
-      status: 400,
+      title: 'Invalid token',
+      message: 'Meta rejected this access token.',
+      fix: 'Generate a fresh User access token in Graph API Explorer with ads_management and pages_show_list.',
+      code: 'TOKEN_INVALID',
+      status: 401,
     },
   },
   {
@@ -222,8 +222,10 @@ function titleForCode(code: string | number | undefined): string {
       return 'Token expired';
     case 'TOKEN_INVALID':
       return 'Invalid token';
-    case 'APP_CREDENTIALS_MISMATCH':
-      return 'Meta app mismatch';
+    case 'NO_INSTAGRAM':
+      return 'Instagram required';
+    case 'NO_PAGE_FOUND':
+      return 'No Facebook Page';
     case 'PERMISSION_MISSING':
       return 'Missing permissions';
     case 'META_RATE_LIMITED':

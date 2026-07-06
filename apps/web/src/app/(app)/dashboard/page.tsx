@@ -6,6 +6,7 @@ import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { DashboardOverview } from '@/components/dashboard/dashboard-overview';
 
 const quickLinks = [
   { href: '/upload-job', label: 'Upload Job', icon: Upload },
@@ -112,6 +113,11 @@ export default async function DashboardPage() {
           </CardContent>
         </Card>
       </div>
+
+      <section className="space-y-3">
+        <h2 className="text-base font-semibold">Performance</h2>
+        <DashboardOverview />
+      </section>
 
       <section className="space-y-3">
         <h2 className="text-base font-semibold">Quick links</h2>

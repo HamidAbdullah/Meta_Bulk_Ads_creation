@@ -131,6 +131,14 @@ function mapGraphErrorToHttp(
     };
   }
 
+  if (text.includes('app_id in the input_token') || text.includes('app id in the input_token')) {
+    return {
+      status: HttpStatus.UNAUTHORIZED,
+      code: 'TOKEN_INVALID',
+      message: 'Access token is invalid.',
+    };
+  }
+
   if (isPermissionError(graphCode, text)) {
     return {
       status: HttpStatus.FORBIDDEN,

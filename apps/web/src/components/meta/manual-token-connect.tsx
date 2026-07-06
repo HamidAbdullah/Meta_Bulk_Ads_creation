@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { META_LOGIN_REQUIRED_SCOPES } from '@bulk-ads/shared';
+import { META_BYOT_REQUIRED_SCOPES } from '@bulk-ads/shared';
 import { api, ApiError } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -18,9 +18,9 @@ type MetaConnectErrorDetails = {
   fix?: string;
   fbtrace_id?: string;
   missingScopes?: string[];
+  grantedScopes?: string[];
   causeCode?: string;
   tokenExpiresAt?: string | null;
-  dataAccessExpiresAt?: string | null;
 };
 
 function asMetaConnectDetails(value: unknown): MetaConnectErrorDetails {
@@ -32,38 +32,41 @@ function formatMetaConnectError(err: unknown): string {
 
   const details = asMetaConnectDetails(err.details);
   const missingScopes = details.missingScopes?.length
-    ? ` Missing scopes: ${details.missingScopes.join(', ')}.`
+    ? ` Missing: ${details.missingScopes.join(', ')}.`
     : '';
   const trace = details.fbtrace_id ? ` Meta trace: ${details.fbtrace_id}.` : '';
   const cause = details.causeCode ? ` (${details.causeCode})` : '';
+  const fix = details.fix ? ` ${details.fix}` : '';
 
   switch (err.code) {
     case 'TOKEN_EXPIRED':
       return `Access token expired. Generate a new Meta user access token and connect again.${trace}`;
     case 'TOKEN_INVALID':
-      return `Meta rejected this access token. Generate a new token for the configured Meta app and connect again.${trace}`;
+      return `Meta rejected this access token. Copy a fresh User token from Graph API Explorer.${trace}${fix}`;
     case 'DATA_ACCESS_EXPIRED':
-      return `Meta data access has expired. Reauthorize the app and generate a new access token.${trace}`;
-    case 'APP_CREDENTIALS_MISMATCH':
-      return `This token belongs to a different Meta app. Use a token generated for the configured Meta App ID.${trace}`;
-    case 'META_APP_CREDENTIALS_REQUIRED':
-      return 'Meta App ID and App Secret are required before validating an access token.';
+      return `Meta data access has expired. Generate a new access token.${trace}`;
     case 'PERMISSION_MISSING':
-      return `Required Meta permissions are missing.${missingScopes}${details.fix ? ` ${details.fix}` : ''}${trace}`;
+      return `Required Meta permissions are missing.${missingScopes}${fix}${trace}`;
     case 'NO_AD_ACCOUNTS':
-      return `No ad accounts were found for this token.${details.fix ? ` ${details.fix}` : ''}${trace}`;
+      return `No ad accounts were found for this token.${fix}${trace}`;
+    case 'NO_PAGE_FOUND':
+      return `No Facebook Page is visible to this token. Grant pages_show_list.${fix}${trace}`;
+    case 'NO_INSTAGRAM':
+      return `Instagram is required for this action but is not linked.${fix}${trace}`;
     case 'ACCOUNT_NOT_AUTHORIZED':
       return `The requested ad account is not available to this token.${trace}`;
     case 'META_RATE_LIMITED':
+    case 'RATE_LIMITED':
       return `Meta rate limit reached. Wait a few minutes and retry.${trace}`;
     case 'META_TIMEOUT':
       return `Meta did not respond before the request timed out${cause}. Retry in a moment.`;
     case 'META_NETWORK_ERROR':
-      return `Could not reach Meta Graph API${cause}. Check network, DNS, proxy, or SSL settings and retry.`;
+    case 'NETWORK_ERROR':
+      return `Could not reach Meta Graph API${cause}. Check network and retry.`;
     case 'META_GRAPH_UNAVAILABLE':
       return `Meta Graph API is temporarily unavailable. Retry in a moment.${trace}`;
     default:
-      return err.message;
+      return `${err.message}${fix}`;
   }
 }
 
@@ -92,11 +95,7 @@ export function ManualTokenConnect({ authToken, onMessage, disabled }: ManualTok
       onMessage(
         `Connected ${data.connected} ad account(s) for ${data.facebook.name ?? data.facebook.facebookUserId}.`,
       );
-      qc.invalidateQueries({ queryKey: ['meta-status'] });
-      qc.invalidateQueries({ queryKey: ['meta-accounts'] });
-      qc.invalidateQueries({ queryKey: ['meta-pages'] });
-      qc.invalidateQueries({ queryKey: ['meta-instagram'] });
-      qc.invalidateQueries({ queryKey: ['meta-facebook-accounts'] });
+      qc.invalidateQueries();
     },
     onError: (err) => {
       onMessage(formatMetaConnectError(err), true);
@@ -148,7 +147,7 @@ export function ManualTokenConnect({ authToken, onMessage, disabled }: ManualTok
         {connect.isPending ? 'Validating token…' : 'Validate & connect'}
       </Button>
       <p className="text-xs text-muted-foreground">
-        Paste a token from{' '}
+        Paste a User token from{' '}
         <a
           href="https://developers.facebook.com/tools/explorer/"
           target="_blank"
@@ -157,7 +156,7 @@ export function ManualTokenConnect({ authToken, onMessage, disabled }: ManualTok
         >
           Graph API Explorer
         </a>
-        . Required scopes: {META_LOGIN_REQUIRED_SCOPES.join(', ')}.
+        . Required scopes: {META_BYOT_REQUIRED_SCOPES.join(', ')}.
       </p>
     </div>
   );

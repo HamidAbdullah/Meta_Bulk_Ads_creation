@@ -1098,7 +1098,7 @@ export class MetaApiService {
       name: params.name,
       placementMode,
       object_story_spec,
-      asset_feed_spec,
+      ...(asset_feed_spec ? { asset_feed_spec } : {}),
     };
 
     this.logger.log({
@@ -1112,11 +1112,15 @@ export class MetaApiService {
       interactiveComponentsSpecCount: validation.interactiveComponentsSpecCount,
     });
 
-    const data = await this.graphPost<{ id: string }>(accessToken, `${accountId}/adcreatives`, {
+    const body: Record<string, string> = {
       name: params.name,
       object_story_spec: JSON.stringify(object_story_spec),
-      asset_feed_spec: JSON.stringify(asset_feed_spec),
-    }, adAccountId);
+    };
+    if (asset_feed_spec) {
+      body.asset_feed_spec = JSON.stringify(asset_feed_spec);
+    }
+
+    const data = await this.graphPost<{ id: string }>(accessToken, `${accountId}/adcreatives`, body, adAccountId);
     return { id: data.id };
   }
 

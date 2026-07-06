@@ -127,6 +127,7 @@ export class IntelligenceService {
         cpm: summary.cpm,
         reach: summary.reach,
         frequency: summary.frequency,
+        linkClicks: summary.inlineLinkClicks ?? 0,
       },
       daily,
       campaigns: campaigns.slice(0, 15),

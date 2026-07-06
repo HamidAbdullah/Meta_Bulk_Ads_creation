@@ -1,6 +1,5 @@
 'use client';
 
-import { useState } from 'react';
 import Link from 'next/link';
 import {
   DollarSign,
@@ -9,39 +8,43 @@ import {
   Percent,
   MousePointerClick,
   Sparkles,
+  Eye,
+  Users,
+  Link2,
 } from 'lucide-react';
 import { useAccountFilter } from '@/hooks/use-account-filter';
 import { useGrowthHubQuery } from '@/hooks/use-intelligence-queries';
 import { useDateFilter } from '@/hooks/use-date-filter';
-import { formatCompact, formatSpend } from '@/lib/intelligence-types';
+import { formatSpend, formatSpendCompact, formatCount, formatPercent } from '@/lib/intelligence-types';
 import { DatePresetPicker } from '@/components/intelligence/date-preset-picker';
 import { MetricTile, MetricGridSkeleton } from '@/components/intelligence/metric-grid';
 import { LazyLineChart } from '@/components/charts/lazy-charts';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { Skeleton } from '@/components/ui/skeleton';
 import { useAuthStore } from '@/stores/auth-store';
 
 export default function GrowthIntelligencePage() {
   const token = useAuthStore((s) => s.accessToken);
-  const { filterLabel } = useAccountFilter();
+  const { filterLabel, filterAccountId } = useAccountFilter();
   const { datePreset, dateFilter, setDatePreset, setDateFilter } = useDateFilter();
-  const { filterAccountId } = useAccountFilter();
 
   const { data, isLoading, isFetching } = useGrowthHubQuery(token, filterAccountId, dateFilter);
 
+  const m = data?.available ? data.metrics : null;
+
   return (
-    <div className="space-y-6 sm:space-y-8">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-        <div>
+    <div className="space-y-6 sm:space-y-8 min-w-0">
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+        <div className="min-w-0">
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Growth Intelligence Hub</h1>
-          <p className="text-sm text-muted-foreground mt-1">
+          <p className="text-sm text-muted-foreground mt-1 truncate">
             {filterLabel}
             {isFetching && !isLoading ? ' · Updating…' : ''}
           </p>
         </div>
         <DatePresetPicker
+          className="w-full lg:max-w-2xl shrink-0"
           preset={datePreset}
           onPresetChange={setDatePreset}
           filter={dateFilter}
@@ -63,82 +66,102 @@ export default function GrowthIntelligencePage() {
       )}
 
       {isLoading ? (
-        <MetricGridSkeleton count={8} />
-      ) : data?.available ? (
+        <MetricGridSkeleton count={12} />
+      ) : data?.available && m ? (
         <>
-          <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-4 gap-3 sm:gap-4">
-            <MetricTile label="Spend" value={formatSpend(data.metrics.spend, data.currency)} icon={DollarSign} />
-            <MetricTile
-              label="Revenue"
-              value={data.conversionDataAvailable ? formatSpend(data.metrics.revenue, data.currency) : '—'}
-              icon={TrendingUp}
-              hint={!data.conversionDataAvailable ? 'Requires pixel' : undefined}
-            />
-            <MetricTile
-              label="ROAS"
-              value={data.conversionDataAvailable ? `${data.metrics.roas}x` : '—'}
-              icon={Percent}
-              hint={!data.conversionDataAvailable ? 'Requires pixel' : undefined}
-            />
-            <MetricTile
-              label="MER"
-              value={data.conversionDataAvailable ? `${data.metrics.mer}x` : '—'}
-              icon={Percent}
-            />
-            <MetricTile
-              label="Purchases"
-              value={data.conversionDataAvailable ? String(data.metrics.purchases) : '—'}
-              icon={ShoppingCart}
-            />
-            <MetricTile
-              label="CPP"
-              value={
-                data.conversionDataAvailable && data.metrics.cpp > 0
-                  ? formatSpend(data.metrics.cpp, data.currency)
-                  : '—'
-              }
-              icon={DollarSign}
-            />
-            <MetricTile
-              label="AOV"
-              value={
-                data.conversionDataAvailable && data.metrics.aov > 0
-                  ? formatSpend(data.metrics.aov, data.currency)
-                  : '—'
-              }
-              icon={DollarSign}
-            />
-            <MetricTile label="CTR" value={`${data.metrics.ctr.toFixed(2)}%`} icon={MousePointerClick} />
-          </div>
+          <section className="space-y-3">
+            <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">
+              Ad delivery
+            </h2>
+            <div className="grid grid-cols-1 min-[400px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
+              <MetricTile
+                label="Spend"
+                value={formatSpendCompact(m.spend ?? 0, data.currency)}
+                icon={DollarSign}
+                title={formatSpend(m.spend ?? 0, data.currency)}
+              />
+              <MetricTile label="Impressions" value={formatCount(m.impressions)} icon={Eye} />
+              <MetricTile label="Clicks" value={formatCount(m.clicks)} icon={MousePointerClick} />
+              <MetricTile label="CTR" value={formatPercent(m.ctr)} icon={Percent} />
+              <MetricTile label="Reach" value={formatCount(m.reach)} icon={Users} />
+              <MetricTile label="Frequency" value={(m.frequency ?? 0).toFixed(2)} icon={TrendingUp} />
+              <MetricTile
+                label="CPC"
+                value={formatSpendCompact(m.cpc ?? 0, data.currency)}
+                icon={DollarSign}
+              />
+              <MetricTile
+                label="CPM"
+                value={formatSpendCompact(m.cpm ?? 0, data.currency)}
+                icon={DollarSign}
+              />
+              <MetricTile label="Link clicks" value={formatCount(m.linkClicks)} icon={Link2} />
+            </div>
+          </section>
 
-          {!data.conversionDataAvailable && data.conversionNote ? (
-            <Alert>
-              <AlertTitle>Conversion metrics pending</AlertTitle>
-              <AlertDescription>{data.conversionNote}</AlertDescription>
-            </Alert>
-          ) : null}
+          {!data.conversionDataAvailable && (
+            <section className="space-y-3">
+              <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">
+                Conversions
+              </h2>
+              <div className="grid grid-cols-1 min-[400px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
+                <MetricTile
+                  label="Revenue"
+                  value="—"
+                  icon={TrendingUp}
+                  hint="Requires pixel"
+                />
+                <MetricTile label="ROAS" value="—" icon={Percent} hint="Requires pixel" />
+                <MetricTile label="Purchases" value="—" icon={ShoppingCart} hint="Requires pixel" />
+                <MetricTile label="CPP" value="—" icon={DollarSign} hint="Requires pixel" />
+                <MetricTile label="AOV" value="—" icon={DollarSign} hint="Requires pixel" />
+              </div>
+              {data.conversionNote ? (
+                <Alert>
+                  <AlertTitle>Conversion metrics pending</AlertTitle>
+                  <AlertDescription>{data.conversionNote}</AlertDescription>
+                </Alert>
+              ) : null}
+            </section>
+          )}
 
-          <div className="grid lg:grid-cols-2 gap-4 sm:gap-6">
-            <Card className="border-border/60 shadow-sm">
+          <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-4 sm:gap-6">
+            <Card className="border-border/60 shadow-sm min-w-0">
               <CardHeader>
                 <CardTitle className="text-base">Daily spend</CardTitle>
                 <CardDescription>Meta Ads Insights</CardDescription>
               </CardHeader>
-              <CardContent className="h-56 sm:h-72">
+              <CardContent className="h-56 sm:h-64 min-w-0">
                 <LazyLineChart data={data.daily} currency={data.currency} dataKey="spend" />
               </CardContent>
             </Card>
-            <Card className="border-border/60 shadow-sm">
+            <Card className="border-border/60 shadow-sm min-w-0">
               <CardHeader>
                 <CardTitle className="text-base">Daily impressions</CardTitle>
               </CardHeader>
-              <CardContent className="h-56 sm:h-72">
+              <CardContent className="h-56 sm:h-64 min-w-0">
                 <LazyLineChart
                   data={data.daily}
                   currency={data.currency}
                   dataKey="impressions"
                   color="#10b981"
                   name="Impressions"
+                  valueFormat="number"
+                />
+              </CardContent>
+            </Card>
+            <Card className="border-border/60 shadow-sm min-w-0 lg:col-span-2 xl:col-span-1">
+              <CardHeader>
+                <CardTitle className="text-base">Daily clicks</CardTitle>
+              </CardHeader>
+              <CardContent className="h-56 sm:h-64 min-w-0">
+                <LazyLineChart
+                  data={data.daily}
+                  currency={data.currency}
+                  dataKey="clicks"
+                  color="#f59e0b"
+                  name="Clicks"
+                  valueFormat="number"
                 />
               </CardContent>
             </Card>
@@ -182,22 +205,39 @@ export default function GrowthIntelligencePage() {
             <Card className="border-border/60 shadow-sm overflow-hidden">
               <CardHeader>
                 <CardTitle className="text-base">Top campaigns</CardTitle>
+                <CardDescription>
+                  {data.campaigns.length} campaign{data.campaigns.length === 1 ? '' : 's'} in range
+                </CardDescription>
               </CardHeader>
-              <CardContent className="overflow-x-auto -mx-2 sm:mx-0">
-                <div className="min-w-[520px] px-2 sm:px-0">
-                  {data.campaigns.slice(0, 8).map((c) => (
-                    <div
-                      key={c.campaignId}
-                      className="flex items-center justify-between py-3 border-b border-border/40 last:border-0 text-sm"
-                    >
-                      <span className="font-medium truncate pr-4">{c.campaignName}</span>
-                      <div className="flex gap-4 shrink-0 tabular-nums text-muted-foreground">
-                        <span>{formatCompact(c.spend)} spend</span>
-                        <span>{c.ctr.toFixed(2)}% CTR</span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
+              <CardContent className="overflow-x-auto">
+                <table className="w-full min-w-[640px] text-sm">
+                  <thead>
+                    <tr className="border-b text-left text-muted-foreground text-xs uppercase tracking-wide">
+                      <th className="pb-2 pr-4 font-medium">Campaign</th>
+                      <th className="pb-2 pr-4 font-medium text-right">Spend</th>
+                      <th className="pb-2 pr-4 font-medium text-right">Impressions</th>
+                      <th className="pb-2 pr-4 font-medium text-right">Clicks</th>
+                      <th className="pb-2 font-medium text-right">CTR</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.campaigns.slice(0, 10).map((c) => (
+                      <tr key={c.campaignId} className="border-b border-border/40 last:border-0">
+                        <td className="py-3 pr-4 font-medium max-w-[200px] truncate" title={c.campaignName}>
+                          {c.campaignName}
+                        </td>
+                        <td className="py-3 pr-4 text-right tabular-nums">
+                          {formatSpendCompact(c.spend ?? 0, data.currency)}
+                        </td>
+                        <td className="py-3 pr-4 text-right tabular-nums">
+                          {formatCount(c.impressions)}
+                        </td>
+                        <td className="py-3 pr-4 text-right tabular-nums">{formatCount(c.clicks)}</td>
+                        <td className="py-3 text-right tabular-nums">{formatPercent(c.ctr)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </CardContent>
             </Card>
           )}

@@ -2,6 +2,35 @@ import { isMetaAccountDbId } from '@/lib/meta-account-id';
 
 /** Centralized React Query keys — include account filter for cache isolation */
 
+/** Query key prefixes cleared when switching Meta ad accounts. */
+export const ACCOUNT_SCOPED_QUERY_PREFIXES = [
+  'campaigns',
+  'meta-account-campaigns',
+  'jobs',
+  'job',
+  'creatives',
+  'dashboard',
+  'meta-pages',
+  'meta-instagram',
+  'meta-validate-launch-assets',
+  'meta-status',
+  'meta-facebook-accounts',
+  'ad-insights',
+  'briefing',
+  'growth-hub',
+  'audience-intel',
+  'creative-intel',
+  'pixels',
+  'cta-options',
+  'objective-compatibility',
+  'ad-sets',
+] as const;
+
+export function isAccountScopedQueryKey(key: readonly unknown[]): boolean {
+  const head = key[0];
+  return typeof head === 'string' && (ACCOUNT_SCOPED_QUERY_PREFIXES as readonly string[]).includes(head);
+}
+
 export const queryKeys = {
   metaAccounts: () => ['meta-accounts'] as const,
   metaStatus: () => ['meta-status'] as const,

@@ -4,6 +4,9 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { useAccountFilter } from '@/hooks/use-account-filter';
+import { useMetaStore } from '@/stores/meta-store';
+import { useAuthStore } from '@/stores/auth-store';
 
 interface FacebookAccountRow {
   id: string;
@@ -24,6 +27,9 @@ interface FacebookAccountsListProps {
 
 export function FacebookAccountsList({ authToken, onMessage }: FacebookAccountsListProps) {
   const qc = useQueryClient();
+  const { invalidateAccountScoped } = useAccountFilter();
+  const setFilterAccountId = useMetaStore((s) => s.setFilterAccountId);
+  const setFacebook = useAuthStore((s) => s.setFacebook);
 
   const { data: accounts = [], isLoading } = useQuery({
     queryKey: ['meta-facebook-accounts'],
@@ -34,13 +40,20 @@ export function FacebookAccountsList({ authToken, onMessage }: FacebookAccountsL
   const activate = useMutation({
     mutationFn: (id: string) =>
       api.post(`/meta/facebook-accounts/${id}/activate`, undefined, authToken),
-    onSuccess: () => {
-      onMessage('Active Meta connection updated.');
-      qc.invalidateQueries({ queryKey: ['meta-facebook-accounts'] });
-      qc.invalidateQueries({ queryKey: ['meta-status'] });
-      qc.invalidateQueries({ queryKey: ['meta-accounts'] });
-      qc.invalidateQueries({ queryKey: ['meta-pages'] });
-      qc.invalidateQueries({ queryKey: ['meta-instagram'] });
+    onSuccess: async (_data, id) => {
+      const activated = accounts.find((a) => a.id === id);
+      if (activated) {
+        setFacebook({
+          id: activated.id,
+          name: activated.name,
+          email: activated.email,
+          pictureUrl: activated.pictureUrl,
+        });
+      }
+      setFilterAccountId(null);
+      onMessage('Active Meta connection updated. Reloading ad accounts…');
+      invalidateAccountScoped();
+      await qc.invalidateQueries({ queryKey: ['meta-facebook-accounts'] });
     },
     onError: (err) => {
       onMessage(err instanceof ApiError ? err.message : 'Could not switch connection', true);

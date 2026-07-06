@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import {
   META_AUTH_ERROR_CODES,
   META_AUTH_MESSAGES,
-  META_FACEBOOK_POPUP_SCOPES,
+  META_BYOT_REQUIRED_SCOPES,
   META_LOGIN_OPTIONAL_SCOPES,
   metaAuthMessageFromGraph,
 } from '@bulk-ads/shared';
@@ -442,7 +442,7 @@ export class MetaAssetSyncService {
 
     const remote = await this.metaApi.getAdAccounts(accessToken);
 
-    const REQUIRED_SCOPES_FOR_ADS: string[] = [...META_FACEBOOK_POPUP_SCOPES];
+    const REQUIRED_SCOPES_FOR_ADS: string[] = [...META_BYOT_REQUIRED_SCOPES];
 
     // ── Permission audit: GET /me/permissions (authoritative) ─────────────────
     // This is the FIRST thing to check — it tells us exactly what the user granted.
@@ -483,7 +483,7 @@ export class MetaAssetSyncService {
               missing.includes('ads_management')
                 ? '(#100) Missing Permission errors on Marketing API calls are caused by missing ads_management scope.'
                 : `Missing scope(s): ${missing.join(', ')}`,
-            fix: 'User must disconnect and reconnect Facebook, granting all requested permissions. If Meta app is in development mode, the Facebook user must be added as a Tester or Developer in Meta App Dashboard → Roles.',
+            fix: 'Regenerate the User access token with required scopes in Graph API Explorer.',
           },
           `[AdAccountSync] ⚠️ MISSING REQUIRED PERMISSIONS: ${missing.join(', ')}`,
         );

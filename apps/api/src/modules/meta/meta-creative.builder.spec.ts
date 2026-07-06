@@ -18,19 +18,24 @@ const baseInput = {
 
 describe('meta-creative.builder', () => {
   it('builds asset_feed_spec with placement rules, not child_attachments', () => {
-    const payload = buildPlacementCreativePayload(baseInput);
+    const payload = buildPlacementCreativePayload({
+      ...baseInput,
+      placementMode: 'facebook_and_instagram',
+    });
 
     expect(payload.object_story_spec).toEqual({ page_id: '123456', instagram_user_id: '987654321' });
     expect(payload.object_story_spec).not.toHaveProperty('link_data');
-    expect(payload.asset_feed_spec.ad_formats).toEqual(['SINGLE_IMAGE']);
-    expect(payload.asset_feed_spec.optimization_type).toBe('PLACEMENT');
-    expect(payload.asset_feed_spec.images).toHaveLength(3);
-    expect(payload.asset_feed_spec.asset_customization_rules).toHaveLength(3);
-    expect(payload.asset_feed_spec.images[0]?.adlabels[0]?.name).toBe(PLACEMENT_IMAGE_LABELS.FEED);
-    expect(payload.asset_feed_spec.images[1]?.adlabels[0]?.name).toBe(PLACEMENT_IMAGE_LABELS.STORY);
-    expect(payload.asset_feed_spec.images[2]?.adlabels[0]?.name).toBe(PLACEMENT_IMAGE_LABELS.LANDSCAPE);
+    expect(payload.asset_feed_spec).toBeDefined();
+    const feed = payload.asset_feed_spec!;
+    expect(feed.ad_formats).toEqual(['SINGLE_IMAGE']);
+    expect(feed.optimization_type).toBe('PLACEMENT');
+    expect(feed.images).toHaveLength(3);
+    expect(feed.asset_customization_rules).toHaveLength(3);
+    expect(feed.images[0]?.adlabels[0]?.name).toBe(PLACEMENT_IMAGE_LABELS.FEED);
+    expect(feed.images[1]?.adlabels[0]?.name).toBe(PLACEMENT_IMAGE_LABELS.STORY);
+    expect(feed.images[2]?.adlabels[0]?.name).toBe(PLACEMENT_IMAGE_LABELS.LANDSCAPE);
 
-    const feedRule = payload.asset_feed_spec.asset_customization_rules[0]?.customization_spec;
+    const feedRule = feed.asset_customization_rules[0]?.customization_spec;
     expect(feedRule?.publisher_platforms).toContain('instagram');
 
     const counts = countCarouselArtifacts(payload);
@@ -38,20 +43,25 @@ describe('meta-creative.builder', () => {
     expect(counts.interactiveComponentsSpecCount).toBe(0);
   });
 
-  it('builds facebook-only payload without instagram_user_id or instagram placements', () => {
+  it('builds facebook-only payload as link_data without instagram or placement DCO', () => {
     const payload = buildPlacementCreativePayload({
       ...baseInput,
       placementMode: 'facebook_only',
     });
 
-    expect(payload.object_story_spec).toEqual({ page_id: '123456' });
+    expect(payload.object_story_spec).toMatchObject({
+      page_id: '123456',
+      link_data: expect.objectContaining({
+        image_hash: 'hash_sq',
+        link: 'https://example.com',
+      }),
+    });
     expect(payload.object_story_spec).not.toHaveProperty('instagram_user_id');
+    expect(payload.asset_feed_spec).toBeUndefined();
 
-    for (const rule of payload.asset_feed_spec.asset_customization_rules) {
-      expect(rule.customization_spec.publisher_platforms).toEqual(['facebook']);
-      expect(rule.customization_spec).not.toHaveProperty('instagram_positions');
-      expect(rule.customization_spec).not.toHaveProperty('messenger_positions');
-    }
+    expect(() =>
+      validatePlacementCreativePayload(payload.object_story_spec, payload.asset_feed_spec),
+    ).not.toThrow();
   });
 
   it('validates clean placement payload', () => {

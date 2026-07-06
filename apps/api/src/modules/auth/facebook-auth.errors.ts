@@ -60,22 +60,17 @@ export function parseMetaGraphError(message: string): {
 export function metaGraphAuthHint(graphMessage?: string): string | undefined {
   if (!graphMessage) return undefined;
   if (graphMessage.includes('appsecret_proof')) {
-    return (
-      'META_APP_SECRET in .env must exactly match the App Secret in Meta → Settings → Basic for the same App ID as Firebase Authentication → Facebook (META_APP_ID). ' +
-      'Re-copy the secret from Meta (do not use an old or rotated value).'
-    );
+    return 'This token requires appsecret_proof, which BYOT mode does not use. Generate a standard User access token in Graph API Explorer instead.';
   }
   if (
     graphMessage.includes('Invalid Client ID') ||
     graphMessage.includes('Error validating application') ||
     graphMessage.includes('Cannot parse access token')
   ) {
-    return (
-      'META_APP_ID / META_APP_SECRET pair is rejected by Meta. Re-copy both from Meta → Settings → Basic and ensure Firebase Facebook provider uses the same App ID.'
-    );
+    return 'Meta rejected the access token. Paste a fresh User access token from Graph API Explorer with ads_management and pages_show_list.';
   }
   if (graphMessage.includes('API calls from the server require an appsecret_proof')) {
-    return 'Enable appsecret_proof in code (done) and set META_APP_SECRET, or disable "Require app secret proof" in Meta App → Settings → Advanced.';
+    return 'Use a User access token from Graph API Explorer (BYOT). App-secret proof is not required for user tokens.';
   }
   return undefined;
 }

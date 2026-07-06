@@ -45,7 +45,7 @@ describe('Meta API exceptions', () => {
     expect(exception.getStatus()).toBe(HttpStatus.SERVICE_UNAVAILABLE);
     expect(exception.getResponse()).toMatchObject({
       success: false,
-      code: 'META_TIMEOUT',
+      code: 'NETWORK_ERROR',
       message: 'Meta Graph API request timed out.',
       details: {
         source: 'meta_transport',
@@ -56,7 +56,7 @@ describe('Meta API exceptions', () => {
     expect(isNetworkError(exception)).toBe(true);
   });
 
-  it('maps debug_token app mismatches to APP_CREDENTIALS_MISMATCH 400', () => {
+  it('maps app_id mismatch on graph calls to TOKEN_INVALID 401', () => {
     const exception = new MetaGraphApiException(
       400,
       {
@@ -65,17 +65,17 @@ describe('Meta API exceptions', () => {
         code: 100,
         fbtrace_id: 'trace-app-mismatch',
       },
-      'debug_token',
+      'me',
     );
 
-    expect(exception.getStatus()).toBe(HttpStatus.BAD_REQUEST);
+    expect(exception.getStatus()).toBe(HttpStatus.UNAUTHORIZED);
     expect(exception.getResponse()).toMatchObject({
       success: false,
-      code: 'APP_CREDENTIALS_MISMATCH',
-      message: 'This access token was generated for a different Meta app.',
+      code: 'TOKEN_INVALID',
+      message: 'Access token is invalid.',
       details: {
         source: 'meta_graph',
-        path: 'debug_token',
+        path: 'me',
         code: 100,
         fbtrace_id: 'trace-app-mismatch',
       },

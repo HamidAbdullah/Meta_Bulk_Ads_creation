@@ -25,11 +25,22 @@ export interface PlacementCreativeInput {
 
 export type MetaObjectStorySpec =
   | { page_id: string }
-  | { page_id: string; instagram_user_id: string };
+  | { page_id: string; instagram_user_id: string }
+  | {
+      page_id: string;
+      link_data: {
+        link: string;
+        message: string;
+        name: string;
+        description: string;
+        call_to_action: { type: string; value: { link: string } };
+        image_hash: string;
+      };
+    };
 
 export interface MetaCreativePayload {
   object_story_spec: MetaObjectStorySpec;
-  asset_feed_spec: {
+  asset_feed_spec?: {
     ad_formats: ['SINGLE_IMAGE'];
     optimization_type: 'PLACEMENT';
     images: Array<{ hash: string; adlabels: Array<{ name: string }> }>;
@@ -52,8 +63,32 @@ export function resolveCreativePlacementMode(input: PlacementCreativeInput): Met
   return input.instagramUserId ? 'facebook_and_instagram' : 'facebook_only';
 }
 
+/** Classic single-image link ad — no Story/Reels placements, no Instagram required. */
+export function buildFacebookOnlyLinkCreative(input: PlacementCreativeInput): MetaCreativePayload {
+  const cta = input.callToAction.trim().toUpperCase();
+  const link = input.link.trim();
+
+  return {
+    object_story_spec: {
+      page_id: input.pageId,
+      link_data: {
+        link,
+        message: input.message,
+        name: input.headline,
+        description: input.description,
+        call_to_action: { type: cta, value: { link } },
+        image_hash: input.imageHashes.square,
+      },
+    },
+  };
+}
+
 export function buildPlacementCreativePayload(input: PlacementCreativeInput): MetaCreativePayload {
   const placementMode = resolveCreativePlacementMode(input);
+  if (placementMode === 'facebook_only') {
+    return buildFacebookOnlyLinkCreative(input);
+  }
+
   const includeInstagram = requiresInstagramForPlacements(placementMode);
 
   if (includeInstagram && !input.instagramUserId?.trim()) {
@@ -68,40 +103,24 @@ export function buildPlacementCreativePayload(input: PlacementCreativeInput): Me
     ? { page_id: input.pageId, instagram_user_id: input.instagramUserId!.trim() }
     : { page_id: input.pageId };
 
-  const feedRule: AssetCustomizationRule = includeInstagram
-    ? {
-        customization_spec: {
-          publisher_platforms: ['facebook', 'instagram'],
-          facebook_positions: ['feed', 'marketplace', 'video_feeds', 'profile_feed', 'biz_disco_feed'],
-          instagram_positions: ['stream', 'explore', 'profile_feed'],
-        },
-        image_label: { name: PLACEMENT_IMAGE_LABELS.FEED },
-      }
-    : {
-        customization_spec: {
-          publisher_platforms: ['facebook'],
-          facebook_positions: ['feed', 'marketplace', 'video_feeds', 'profile_feed', 'biz_disco_feed'],
-        },
-        image_label: { name: PLACEMENT_IMAGE_LABELS.FEED },
-      };
+  const feedRule: AssetCustomizationRule = {
+    customization_spec: {
+      publisher_platforms: ['facebook', 'instagram'],
+      facebook_positions: ['feed', 'marketplace', 'video_feeds', 'profile_feed', 'biz_disco_feed'],
+      instagram_positions: ['stream', 'explore', 'profile_feed'],
+    },
+    image_label: { name: PLACEMENT_IMAGE_LABELS.FEED },
+  };
 
-  const storyRule: AssetCustomizationRule = includeInstagram
-    ? {
-        customization_spec: {
-          publisher_platforms: ['facebook', 'instagram', 'messenger'],
-          facebook_positions: ['story', 'facebook_reels'],
-          instagram_positions: ['story', 'reels', 'profile_reels'],
-          messenger_positions: ['story'],
-        },
-        image_label: { name: PLACEMENT_IMAGE_LABELS.STORY },
-      }
-    : {
-        customization_spec: {
-          publisher_platforms: ['facebook'],
-          facebook_positions: ['story', 'facebook_reels'],
-        },
-        image_label: { name: PLACEMENT_IMAGE_LABELS.STORY },
-      };
+  const storyRule: AssetCustomizationRule = {
+    customization_spec: {
+      publisher_platforms: ['facebook', 'instagram', 'messenger'],
+      facebook_positions: ['story', 'facebook_reels'],
+      instagram_positions: ['story', 'reels', 'profile_reels'],
+      messenger_positions: ['story'],
+    },
+    image_label: { name: PLACEMENT_IMAGE_LABELS.STORY },
+  };
 
   return {
     object_story_spec,
@@ -132,8 +151,9 @@ export function buildPlacementCreativePayload(input: PlacementCreativeInput): Me
         storyRule,
         {
           customization_spec: {
-            publisher_platforms: ['facebook'],
+            publisher_platforms: ['facebook', 'instagram'],
             facebook_positions: ['right_hand_column', 'search'],
+            instagram_positions: ['explore', 'ig_search'],
           },
           image_label: { name: PLACEMENT_IMAGE_LABELS.LANDSCAPE },
         },
@@ -205,6 +225,11 @@ export function validatePlacementCreativePayload(
     throw new Error(
       `Invalid creative payload: interactive_components_spec not allowed (found ${interactiveComponentsSpecCount})`,
     );
+  }
+
+  const storySpec = objectStorySpec as { link_data?: unknown };
+  if (storySpec?.link_data) {
+    return { childAttachmentsCount, interactiveComponentsSpecCount };
   }
 
   if (!assetFeedSpec || typeof assetFeedSpec !== 'object') {

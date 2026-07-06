@@ -4,24 +4,9 @@ import { useEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useAuthStore } from '@/stores/auth-store';
-
-type MetaAccountRow = {
-  id: string;
-  metaAccountId: string;
-  accountName: string | null;
-  isSelected?: boolean;
-};
-
-type FacebookAccountRow = {
-  id: string;
-  name: string | null;
-  email: string | null;
-  pictureUrl: string | null;
-  isPrimary: boolean;
-};
+import { queryKeys, isAccountScopedQueryKey } from '@/lib/query-keys';
 
 const META_SYNC_SESSION_KEY = 'meta-sync-session';
-const META_QUERY_KEYS = ['meta-accounts', 'meta-status'] as const;
 
 /** Re-sync Meta ad accounts once per browser session — avoids refetch storms on tab switch. */
 export function MetaSyncBootstrap() {
@@ -38,37 +23,42 @@ export function MetaSyncBootstrap() {
     const alreadySynced = typeof window !== 'undefined' && sessionStorage.getItem(sessionKey) === '1';
 
     const sync = async () => {
-      if (!alreadySynced) {
-        try {
-          await api.post('/meta/sync-assets', undefined, accessToken);
-        } catch {
-          /* No Facebook connection or token expired — still refresh from DB */
-        }
-        sessionStorage.setItem(sessionKey, '1');
-      }
-
       try {
-        const [, fbAccounts] = await Promise.all([
-          api.get<MetaAccountRow[]>('/meta/accounts', accessToken),
-          api.get<FacebookAccountRow[]>('/meta/facebook-accounts', accessToken),
-        ]);
+        const status = await api.get<{
+          needsReconnect?: boolean;
+          connection?: { facebook?: { id: string; name: string | null; email: string | null; pictureUrl: string | null } | null };
+        }>('/meta/status', accessToken);
 
-        const primaryFb = fbAccounts.find((a) => a.isPrimary) ?? fbAccounts[0];
-        if (primaryFb) {
+        if (status.connection?.facebook) {
+          const fb = status.connection.facebook;
           setFacebook({
-            id: primaryFb.id,
-            name: primaryFb.name,
-            email: primaryFb.email,
-            pictureUrl: primaryFb.pictureUrl,
+            id: fb.id,
+            name: fb.name,
+            email: fb.email,
+            pictureUrl: fb.pictureUrl,
           });
         }
+
+        if (!status.needsReconnect && !alreadySynced) {
+          try {
+            await api.post('/meta/sync-assets', undefined, accessToken);
+          } catch {
+            /* token may be stale — status already reflects needsReconnect */
+          }
+          sessionStorage.setItem(sessionKey, '1');
+        }
       } catch {
-        /* ignore */
+        /* not connected yet */
       }
 
-      await Promise.all(
-        META_QUERY_KEYS.map((key) => qc.invalidateQueries({ queryKey: [key] })),
-      );
+      qc.removeQueries({
+        predicate: (q) => isAccountScopedQueryKey(q.queryKey),
+      });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: queryKeys.metaAccounts() }),
+        qc.invalidateQueries({ queryKey: queryKeys.metaStatus() }),
+        qc.invalidateQueries({ queryKey: ['meta-facebook-accounts'] }),
+      ]);
     };
 
     void sync();

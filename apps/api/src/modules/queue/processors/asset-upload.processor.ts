@@ -59,35 +59,37 @@ export class AssetUploadProcessor extends WorkerHost {
     const orgId = uploadJob.organizationId;
     const metaAccountId = uploadJob.metaAccount.metaAccountId;
 
-    for (const asset of group.assets) {
-      await this.prisma.asset.update({
-        where: { id: asset.id },
-        data: { uploadStatus: 'UPLOADING' },
-      });
+    await Promise.all(
+      group.assets.map(async (asset) => {
+        await this.prisma.asset.update({
+          where: { id: asset.id },
+          data: { uploadStatus: 'UPLOADING' },
+        });
 
-      const buffer = await this.storage.readFile(
-        uploadJob.storagePath!,
-        asset.localPath ?? `${asset.type}/${asset.filename}`,
-      );
+        const buffer = await this.storage.readFile(
+          uploadJob.storagePath!,
+          asset.localPath ?? `${asset.type}/${asset.filename}`,
+        );
 
-      let hash: string | null = null;
-      if (orgId) {
-        hash = await this.imageCache.lookup(orgId, metaAccountId, buffer);
-      }
-
-      if (!hash) {
-        const result = await this.metaApi.uploadImage(accessToken, metaAccountId, buffer, asset.filename);
-        hash = result.hash;
+        let hash: string | null = null;
         if (orgId) {
-          await this.imageCache.store(orgId, metaAccountId, buffer, hash, asset.filename);
+          hash = await this.imageCache.lookup(orgId, metaAccountId, buffer);
         }
-      }
 
-      await this.prisma.asset.update({
-        where: { id: asset.id },
-        data: { uploadStatus: 'UPLOADED', metaImageHash: hash },
-      });
-    }
+        if (!hash) {
+          const result = await this.metaApi.uploadImage(accessToken, metaAccountId, buffer, asset.filename);
+          hash = result.hash;
+          if (orgId) {
+            await this.imageCache.store(orgId, metaAccountId, buffer, hash, asset.filename);
+          }
+        }
+
+        await this.prisma.asset.update({
+          where: { id: asset.id },
+          data: { uploadStatus: 'UPLOADED', metaImageHash: hash },
+        });
+      }),
+    );
 
     await this.jobLog.log(jobId, `Assets uploaded for creative ${group.index}`, {
       category: 'asset_upload',

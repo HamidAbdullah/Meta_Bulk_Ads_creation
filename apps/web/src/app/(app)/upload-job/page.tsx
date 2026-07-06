@@ -79,6 +79,8 @@ function UploadJobWizard() {
   }, [w.jobId, w.step, w.metaAccountId, w.campaignId, w.adSetId, w.name, w.publishStatus, token]);
   const [files, setFiles] = useState<FileList | null>(null);
   const [formError, setFormError] = useState('');
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const uploadAbortRef = useRef<AbortController | null>(null);
   const [launchAssetError, setLaunchAssetError] = useState<MetaLaunchAssetValidation | null>(null);
   const [syncError, setSyncError] = useState('');
   const autoSyncedCampaignsFor = useRef<string | null>(null);
@@ -325,18 +327,34 @@ function UploadJobWizard() {
         fd.append('files', f);
         fd.append('relativePaths', relativePath);
       });
-      return api.upload<{ jobId: string; report: ValidationReport; storagePath: string }>(
+      uploadAbortRef.current?.abort();
+      const controller = new AbortController();
+      uploadAbortRef.current = controller;
+      setUploadProgress(0);
+      return api.uploadWithProgress<{ jobId: string; report: ValidationReport; storagePath: string }>(
         `/upload/jobs/${w.jobId}/validate`,
         fd,
         token,
+        {
+          onProgress: setUploadProgress,
+          signal: controller.signal,
+        },
       );
     },
     onSuccess: (res) => {
       setFormError('');
+      setUploadProgress(100);
+      uploadAbortRef.current = null;
       w.setField('validationReport', res.report);
       w.nextStep();
     },
-    onError: (e: Error) => setFormError(e.message),
+    onError: (e: Error) => {
+      uploadAbortRef.current = null;
+      setUploadProgress(0);
+      if (e.message !== 'Upload cancelled') {
+        setFormError(e.message);
+      }
+    },
   });
 
   const launch = useMutation({
@@ -698,12 +716,27 @@ function UploadJobWizard() {
               onChange={(e) => setFiles(e.target.files)}
             />
             {files && <p className="text-sm">{files.length} files selected</p>}
+            {validate.isPending && (
+              <div className="space-y-2">
+                <Progress value={uploadProgress} />
+                <p className="text-xs text-muted-foreground">Uploading… {uploadProgress}%</p>
+              </div>
+            )}
             {formError && <p className="text-sm text-destructive">{formError}</p>}
             <div className="flex gap-2">
               <Button variant="outline" onClick={w.prevStep}>Back</Button>
-              <Button onClick={() => validate.mutate()} disabled={!files?.length || validate.isPending}>
-                {validate.isPending ? 'Validating...' : 'Validate'}
-              </Button>
+              {validate.isPending ? (
+                <Button
+                  variant="destructive"
+                  onClick={() => uploadAbortRef.current?.abort()}
+                >
+                  Cancel upload
+                </Button>
+              ) : (
+                <Button onClick={() => validate.mutate()} disabled={!files?.length}>
+                  Validate
+                </Button>
+              )}
             </div>
           </CardContent>
         </Card>

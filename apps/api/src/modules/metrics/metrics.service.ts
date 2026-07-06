@@ -81,15 +81,16 @@ export class MetricsService {
     timeRange?: MetaInsightsTimeRange,
   ) {
     const orgId = user.orgId;
+    const userId = user.id;
     const accountDbId = parseOptionalMetaAccountDbId(metaAccountId, this.logger, 'metrics.dashboard');
     datePreset = normalizeMetaInsightsDatePreset(datePreset);
-    const where: Record<string, unknown> = { organizationId: orgId };
+    const where: Record<string, unknown> = { organizationId: orgId, userId };
     if (accountDbId) where.metaAccountId = accountDbId;
 
-    const accountWhere: Record<string, unknown> = { organizationId: orgId };
+    const accountWhere: Record<string, unknown> = { organizationId: orgId, userId };
     if (accountDbId) accountWhere.id = accountDbId;
 
-    const fbWhere: Record<string, unknown> = { organizationId: orgId };
+    const fbWhere: Record<string, unknown> = { organizationId: orgId, userId };
 
     const [
       total,
@@ -120,10 +121,18 @@ export class MetricsService {
         _sum: { createdAds: true, failedAds: true, totalCreatives: true },
       }),
       this.prisma.campaign.count({
-        where: { organizationId: orgId, ...(accountDbId ? { metaAccountId: accountDbId } : {}) },
+        where: {
+          organizationId: orgId,
+          metaAccount: { userId, ...(accountDbId ? { id: accountDbId } : {}) },
+        },
       }),
       this.prisma.adSet.count({
-        where: { campaign: { organizationId: orgId, ...(accountDbId ? { metaAccountId: accountDbId } : {}) } },
+        where: {
+          campaign: {
+            organizationId: orgId,
+            metaAccount: { userId, ...(accountDbId ? { id: accountDbId } : {}) },
+          },
+        },
       }),
       this.prisma.uploadJob.findMany({
         where,
@@ -434,7 +443,7 @@ export class MetricsService {
 
   async getUploadMetrics(user: AuthUser, metaAccountId?: string) {
     const accountDbId = parseOptionalMetaAccountDbId(metaAccountId, this.logger, 'metrics.uploads');
-    const where: Record<string, unknown> = { organizationId: user.orgId };
+    const where: Record<string, unknown> = { organizationId: user.orgId, userId: user.id };
     if (accountDbId) where.metaAccountId = accountDbId;
 
     const [byStatus, recentFailures, avgDuration] = await Promise.all([

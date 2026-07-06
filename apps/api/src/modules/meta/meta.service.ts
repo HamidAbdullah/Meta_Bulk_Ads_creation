@@ -11,6 +11,7 @@ import { isMockMeta } from '../../config/local.config';
 import { getMetaCreativePlacementMode } from '../../config/meta-creative.config';
 import {
   META_AUTH_ERROR_CODES,
+  META_BYOT_REQUIRED_SCOPES,
   requiresInstagramForPlacements,
 } from '@bulk-ads/shared';
 import type { PlacementCreativeInput } from './meta-creative.builder';
@@ -44,7 +45,40 @@ export class MetaService {
   async connectWithAccessToken(organizationId: string, userId: string, dto: ConnectTokenDto) {
     const accessToken = dto.accessToken.trim();
     const preflight = await this.preflightManualAccessToken(accessToken, dto.adAccountId);
-    const expiresAt: Date | null = null;
+
+    const missingRequired = META_BYOT_REQUIRED_SCOPES.filter(
+      (s) => !preflight.grantedScopes.includes(s),
+    );
+    if (missingRequired.length > 0) {
+      throw metaConnectException(
+        HttpStatus.FORBIDDEN,
+        META_AUTH_ERROR_CODES.PERMISSION_MISSING,
+        `Missing required permissions: ${missingRequired.join(', ')}.`,
+        {
+          step: 'me/permissions',
+          missingScopes: missingRequired,
+          grantedScopes: preflight.grantedScopes,
+          fix: `Regenerate token with: ${META_BYOT_REQUIRED_SCOPES.join(', ')}.`,
+        },
+      );
+    }
+
+    if (preflight.adAccounts.length === 0) {
+      throw metaConnectException(
+        HttpStatus.NOT_FOUND,
+        META_AUTH_ERROR_CODES.NO_AD_ACCOUNTS,
+        'No ad accounts were found for this token.',
+        {
+          step: 'me/adaccounts',
+          grantedScopes: preflight.grantedScopes,
+          fix: 'Use a token from a user with ad account access and ads_read permission.',
+        },
+      );
+    }
+
+    const expiresAt: Date | null = dto.tokenExpiresAt ? new Date(dto.tokenExpiresAt) : null;
+    const scopesCsv = preflight.grantedScopes.join(',');
+    const now = new Date();
 
     let accounts = preflight.adAccounts;
     if (dto.adAccountId) {
@@ -80,6 +114,8 @@ export class MetaService {
       update: {
         accessTokenEncrypted: encrypted,
         tokenExpiresAt: expiresAt,
+        scopes: scopesCsv,
+        lastSyncedAt: now,
         name: profile.name,
         email: profile.email,
         pictureUrl,
@@ -96,6 +132,8 @@ export class MetaService {
         pictureUrl,
         accessTokenEncrypted: encrypted,
         tokenExpiresAt: expiresAt,
+        scopes: scopesCsv,
+        lastSyncedAt: now,
         isPrimary: true,
       },
     });
@@ -150,6 +188,9 @@ export class MetaService {
         email: profile.email ?? null,
         pictureUrl,
         isPrimary: true,
+        scopes: preflight.grantedScopes,
+        lastSyncedAt: now.toISOString(),
+        tokenExpiresAt: expiresAt?.toISOString() ?? null,
       },
     };
   }
@@ -246,6 +287,7 @@ export class MetaService {
         isPrimary: true,
         lastSyncedAt: true,
         tokenExpiresAt: true,
+        scopes: true,
         _count: { select: { metaAdAccounts: true } },
       },
       orderBy: [{ isPrimary: 'desc' }, { updatedAt: 'desc' }],
@@ -273,6 +315,30 @@ export class MetaService {
         data: { isPrimary: true },
       }),
     ]);
+
+    const org = await this.prisma.organization.findUnique({
+      where: { id: organizationId },
+      select: { selectedMetaAccountId: true },
+    });
+    if (org?.selectedMetaAccountId) {
+      const selectedMeta = await this.prisma.metaAccount.findFirst({
+        where: { id: org.selectedMetaAccountId, organizationId, userId },
+        select: { facebookAccountId: true },
+      });
+      if (selectedMeta && selectedMeta.facebookAccountId !== account.id) {
+        await this.prisma.organization.update({
+          where: { id: organizationId },
+          data: { selectedMetaAccountId: null },
+        });
+      }
+    }
+
+    try {
+      const token = this.encryption.decrypt(account.accessTokenEncrypted);
+      await this.touchValidatedToken(account.id, token);
+    } catch {
+      throw new BadRequestException('Stored token is no longer valid. Paste a new access token.');
+    }
 
     await this.audit.log({
       userId: account.userId,
@@ -376,6 +442,7 @@ export class MetaService {
     if (facebook?.tokenStatus === FacebookTokenStatus.ACTIVE) {
       try {
         const token = this.encryption.decrypt(facebook.accessTokenEncrypted);
+        await this.touchValidatedToken(facebook.id, token);
         await this.assetSync.syncAdAccountsFromApi(
           organizationId,
           userId,
@@ -394,6 +461,29 @@ export class MetaService {
     }
 
     return this.listAccountsFromDb(organizationId, userId);
+  }
+
+  private async touchValidatedToken(facebookAccountId: string, accessToken: string): Promise<void> {
+    if (isMockMeta()) {
+      await this.prisma.facebookAccount.update({
+        where: { id: facebookAccountId },
+        data: { lastSyncedAt: new Date() },
+      });
+      return;
+    }
+    try {
+      await this.metaApi.validateAccessToken(accessToken);
+      await this.prisma.facebookAccount.update({
+        where: { id: facebookAccountId },
+        data: { lastSyncedAt: new Date(), tokenStatus: FacebookTokenStatus.ACTIVE },
+      });
+    } catch (err) {
+      await this.prisma.facebookAccount.update({
+        where: { id: facebookAccountId },
+        data: { tokenStatus: FacebookTokenStatus.EXPIRED },
+      });
+      throw err;
+    }
   }
 
   private async listAccountsFromDb(organizationId: string, userId: string) {
@@ -459,6 +549,7 @@ export class MetaService {
             tokenStatus: facebook.tokenStatus,
             tokenExpiresAt: facebook.tokenExpiresAt,
             lastSyncedAt: facebook.lastSyncedAt,
+            scopes: facebook.scopes?.split(',').filter(Boolean) ?? [],
             needsReconnect: facebook.tokenStatus !== FacebookTokenStatus.ACTIVE,
           }
         : null,

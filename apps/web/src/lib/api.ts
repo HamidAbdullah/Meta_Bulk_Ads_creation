@@ -156,6 +156,67 @@ export const api = {
   delete: <T>(path: string, token?: string | null) => request<T>(path, { method: 'DELETE' }, token),
   upload: <T>(path: string, formData: FormData, token?: string | null) =>
     request<T>(path, { method: 'POST', body: formData }, token),
+  uploadWithProgress: <T>(
+    path: string,
+    formData: FormData,
+    token?: string | null,
+    options?: { onProgress?: (percent: number) => void; signal?: AbortSignal },
+  ): Promise<T> =>
+    new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `${resolveApiBaseUrl()}${path}`);
+      if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+      xhr.withCredentials = true;
+
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable && options?.onProgress) {
+          options.onProgress(Math.round((event.loaded / event.total) * 100));
+        }
+      };
+
+      const onAbort = () => {
+        xhr.abort();
+        reject(new ApiError(0, 'Upload cancelled'));
+      };
+      options?.signal?.addEventListener('abort', onAbort, { once: true });
+
+      xhr.onload = () => {
+        options?.signal?.removeEventListener('abort', onAbort);
+        if (xhr.status >= 200 && xhr.status < 300) {
+          try {
+            resolve((xhr.responseText ? JSON.parse(xhr.responseText) : undefined) as T);
+          } catch {
+            reject(new ApiError(xhr.status, 'Invalid response from server'));
+          }
+          return;
+        }
+        let errBody: ApiErrorBody = {};
+        try {
+          errBody = JSON.parse(xhr.responseText) as ApiErrorBody;
+        } catch {
+          /* ignore */
+        }
+        const raw = errBody.message;
+        const message = Array.isArray(raw)
+          ? raw.join('. ')
+          : typeof raw === 'string'
+            ? raw
+            : xhr.statusText || 'Upload failed';
+        reject(new ApiError(xhr.status, message, errBody.details, extractApiErrorCode(errBody)));
+      };
+
+      xhr.onerror = () => {
+        options?.signal?.removeEventListener('abort', onAbort);
+        reject(new ApiError(0, 'Network error during upload'));
+      };
+
+      xhr.onabort = () => {
+        options?.signal?.removeEventListener('abort', onAbort);
+        reject(new ApiError(0, 'Upload cancelled'));
+      };
+
+      xhr.send(formData);
+    }),
 };
 
 function extractApiErrorCode(err: ApiErrorBody): string | undefined {
