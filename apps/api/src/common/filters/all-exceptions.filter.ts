@@ -39,12 +39,13 @@ export class AllExceptionsFilter implements ExceptionFilter {
       }
     } else if (exception instanceof Error) {
       const friendly = parseMetaApiError(exception);
-      if (friendly.code || friendly.title !== 'Meta API error') {
-        status = HttpStatus.BAD_GATEWAY;
+      if (friendly.title !== 'Error' && (friendly.code || friendly.title !== 'Meta API error')) {
+        status = (friendly as { status?: number }).status ?? HttpStatus.BAD_REQUEST;
         message = friendly.fix
           ? `${friendly.title}: ${friendly.message} — ${friendly.fix}`
           : `${friendly.title}: ${friendly.message}`;
         code = friendly.code != null ? String(friendly.code) : 'META_API_ERROR';
+        details = friendly.details;
       } else if (exception.message.includes('Redis') || exception.message.includes('Bull')) {
         status = HttpStatus.SERVICE_UNAVAILABLE;
         message = 'Queue service unavailable. Retry in a moment or contact support.';
@@ -71,7 +72,9 @@ export class AllExceptionsFilter implements ExceptionFilter {
     }
 
     response.status(status).json({
+      success: false,
       statusCode: status,
+      code: code ?? HttpStatus[status],
       message,
       error: code ?? HttpStatus[status],
       path: request.url,

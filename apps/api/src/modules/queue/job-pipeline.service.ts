@@ -45,7 +45,7 @@ export class JobPipelineService {
     const group = uploadJob.creativeGroups[0];
     if (!group) return;
 
-    const accessToken = await this.metaService.getAccessToken(uploadJob.metaAccountId);
+    const accessToken = await this.metaService.getAccessToken(uploadJob.metaAccountId, uploadJob.userId);
     const orgId = uploadJob.organizationId;
     const metaAccountId = uploadJob.metaAccount.metaAccountId;
 
@@ -95,10 +95,11 @@ export class JobPipelineService {
       throw new Error('Missing image hashes');
     }
 
-    const accessToken = await this.metaService.getAccessToken(uploadJob.metaAccountId);
+    const accessToken = await this.metaService.getAccessToken(uploadJob.metaAccountId, uploadJob.userId);
     const creativeParams = await this.metaService.buildUploadCreativeParams(
       accessToken,
       uploadJob.organizationId ?? undefined,
+      uploadJob.metaAccountId,
       {
         name: `${uploadJob.name} - Creative ${group.index}`,
         link: uploadJob.destinationUrl,
@@ -143,7 +144,7 @@ export class JobPipelineService {
     const creativeId = group.metaCreative?.metaCreativeId;
     if (!creativeId) throw new Error('Creative not found');
 
-    const accessToken = await this.metaService.getAccessToken(uploadJob.metaAccountId);
+    const accessToken = await this.metaService.getAccessToken(uploadJob.metaAccountId, uploadJob.userId);
     const status = uploadJob.publishStatus === 'PUBLISH' ? 'ACTIVE' : 'PAUSED';
 
     const result = await this.metaApi.createAd(accessToken, uploadJob.metaAccount.metaAccountId, {

@@ -53,10 +53,11 @@ export class CreativeProcessor extends WorkerHost {
       throw new Error('Missing image hashes');
     }
 
-    const accessToken = await this.metaService.getAccessToken(uploadJob.metaAccountId);
+    const accessToken = await this.metaService.getAccessToken(uploadJob.metaAccountId, uploadJob.userId);
     const creativeParams = await this.metaService.buildUploadCreativeParams(
       accessToken,
       uploadJob.organizationId ?? undefined,
+      uploadJob.metaAccountId,
       {
         name: `${uploadJob.name} - Creative ${group.index}`,
         link: uploadJob.destinationUrl,

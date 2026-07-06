@@ -28,10 +28,20 @@ export class ApiError extends Error {
     public status: number,
     message: string,
     public details?: unknown,
+    public code?: string,
   ) {
     super(message);
   }
 }
+
+type ApiErrorBody = {
+  message?: string | string[] | { message?: string; development?: { hint?: string } };
+  code?: string;
+  error?: string;
+  step?: string;
+  development?: { hint?: string };
+  details?: unknown;
+};
 
 let refreshPromise: Promise<string | null> | null = null;
 
@@ -63,8 +73,8 @@ async function refreshAccessToken(): Promise<string | null> {
       return data.accessToken;
     } catch {
       clearLocalSession();
-      if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
-        window.location.href = '/login';
+      if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/auth/sign-in')) {
+        window.location.href = '/auth/sign-in';
       }
       return null;
     } finally {
@@ -91,19 +101,15 @@ async function request<T>(
 
   const res = await fetch(`${resolveApiBaseUrl()}${path}`, { ...options, headers, credentials: 'include' });
 
-  if (res.status === 401 && !retried && !path.startsWith('/auth/')) {
-    const newToken = await refreshAccessToken();
-    if (newToken) return request<T>(path, options, newToken, true);
-  }
-
   if (!res.ok) {
-    const err = (await res.json().catch(() => ({}))) as {
-      message?: string | string[] | { message?: string; development?: { hint?: string } };
-      error?: string;
-      step?: string;
-      development?: { hint?: string };
-      details?: unknown;
-    };
+    const err = (await res.json().catch(() => ({}))) as ApiErrorBody;
+    const code = extractApiErrorCode(err);
+
+    if (res.status === 401 && !retried && !path.startsWith('/auth/') && shouldRefreshAuthToken(code)) {
+      const newToken = await refreshAccessToken();
+      if (newToken) return request<T>(path, options, newToken, true);
+    }
+
     const nested =
       typeof err.message === 'object' && err.message !== null && !Array.isArray(err.message)
         ? err.message
@@ -135,7 +141,7 @@ async function request<T>(
         serverMsg ??
         'The API returned an error. Check server logs or retry in a moment.';
     }
-    throw new ApiError(res.status, message, err.details);
+    throw new ApiError(res.status, message, err.details, code);
   }
   if (res.status === 204) return undefined as T;
   return res.json();
@@ -151,3 +157,16 @@ export const api = {
   upload: <T>(path: string, formData: FormData, token?: string | null) =>
     request<T>(path, { method: 'POST', body: formData }, token),
 };
+
+function extractApiErrorCode(err: ApiErrorBody): string | undefined {
+  return typeof err.code === 'string'
+    ? err.code
+    : typeof err.error === 'string'
+      ? err.error
+      : undefined;
+}
+
+function shouldRefreshAuthToken(code: string | undefined): boolean {
+  if (!code) return true;
+  return ['UNAUTHORIZED', 'Unauthorized', 'JWT_EXPIRED', 'AUTH_TOKEN_EXPIRED'].includes(code);
+}

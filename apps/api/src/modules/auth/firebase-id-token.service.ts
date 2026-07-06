@@ -10,7 +10,14 @@ interface FirebaseLookupProvider {
 interface FirebaseLookupUser {
   localId?: string;
   email?: string;
+  displayName?: string;
+  emailVerified?: boolean;
   providerUserInfo?: FirebaseLookupProvider[];
+}
+
+interface FirebaseLookupResponse {
+  users?: FirebaseLookupUser[];
+  error?: { message?: string };
 }
 
 @Injectable()
@@ -19,32 +26,26 @@ export class FirebaseIdTokenService {
 
   constructor(private config: ConfigService) {}
 
-  /**
-   * Verify Firebase ID token via Identity Toolkit (no Meta app secret required).
-   */
-  async verifyFacebookLogin(params: {
-    firebaseIdToken: string;
-    firebaseUid: string;
-    facebookUserId: string;
-  }): Promise<{ firebaseUid: string; facebookUserId: string; email?: string }> {
+  private getApiKey(): string {
     const apiKey = this.config.get<string>('NEXT_PUBLIC_FIREBASE_API_KEY')?.trim();
     if (!apiKey) {
       throw new UnauthorizedException(
         'NEXT_PUBLIC_FIREBASE_API_KEY is not configured on the API server.',
       );
     }
+    return apiKey;
+  }
 
+  private async lookupIdToken(idToken: string): Promise<FirebaseLookupUser> {
+    const apiKey = this.getApiKey();
     const url = `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`;
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ idToken: params.firebaseIdToken }),
+      body: JSON.stringify({ idToken }),
     });
 
-    const body = (await res.json()) as {
-      users?: FirebaseLookupUser[];
-      error?: { message?: string };
-    };
+    const body = (await res.json()) as FirebaseLookupResponse;
 
     if (!res.ok) {
       this.logger.warn(
@@ -60,6 +61,38 @@ export class FirebaseIdTokenService {
     if (!user?.localId) {
       throw new UnauthorizedException('Firebase user not found for this token');
     }
+
+    return user;
+  }
+
+  /**
+   * Verify a Firebase email/password ID token via Identity Toolkit.
+   */
+  async verifyIdToken(idToken: string): Promise<{
+    firebaseUid: string;
+    email?: string;
+    displayName?: string;
+    emailVerified?: boolean;
+  }> {
+    const user = await this.lookupIdToken(idToken);
+
+    return {
+      firebaseUid: user.localId!,
+      email: user.email,
+      displayName: user.displayName,
+      emailVerified: user.emailVerified,
+    };
+  }
+
+  /**
+   * Verify Firebase ID token via Identity Toolkit (no Meta app secret required).
+   */
+  async verifyFacebookLogin(params: {
+    firebaseIdToken: string;
+    firebaseUid: string;
+    facebookUserId: string;
+  }): Promise<{ firebaseUid: string; facebookUserId: string; email?: string }> {
+    const user = await this.lookupIdToken(params.firebaseIdToken);
 
     if (user.localId !== params.firebaseUid) {
       throw new UnauthorizedException('Firebase UID does not match ID token');

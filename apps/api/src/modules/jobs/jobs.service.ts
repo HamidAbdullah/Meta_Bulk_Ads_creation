@@ -28,7 +28,7 @@ export class JobsService {
 
   async create(user: AuthUser, dto: CreateJobDto) {
     const metaAccount = await this.prisma.metaAccount.findFirst({
-      where: { id: dto.metaAccountId, organizationId: user.orgId, isActive: true },
+      where: { id: dto.metaAccountId, organizationId: user.orgId, userId: user.id, isActive: true },
     });
     if (!metaAccount) throw new NotFoundException('Meta account not found in your organization');
 
@@ -38,6 +38,8 @@ export class JobsService {
       dto.adSetId,
       dto.cta,
       dto.destinationUrl,
+      true,
+      user.id,
     );
     if (!objectiveCheck.compatible) {
       throw new BadRequestException(
@@ -73,7 +75,7 @@ export class JobsService {
     const page = Math.max(1, Number(query.page) || 1);
     const limit = Math.min(Math.max(1, Number(query.limit) || 20), 100);
     const skip = (page - 1) * limit;
-    const where: Record<string, unknown> = { organizationId: user.orgId };
+    const where: Record<string, unknown> = { organizationId: user.orgId, userId: user.id };
     if (query.status) Object.assign(where, { status: query.status });
     const accountDbId = parseOptionalMetaAccountDbId(query.metaAccountId, this.logger, 'jobs.list');
     if (accountDbId) Object.assign(where, { metaAccountId: accountDbId });
@@ -107,7 +109,7 @@ export class JobsService {
 
   async findOne(id: string, user: AuthUser) {
     const job = await this.prisma.uploadJob.findFirst({
-      where: { id, organizationId: user.orgId },
+      where: { id, organizationId: user.orgId, userId: user.id },
       include: {
         creativeGroups: {
           include: { assets: true, metaCreative: true, metaAd: true },
@@ -176,6 +178,7 @@ export class JobsService {
     const accountDbId = parseOptionalMetaAccountDbId(metaAccountId, this.logger, 'jobs.drafts');
     const where: Record<string, unknown> = {
       organizationId: user.orgId,
+      userId: user.id,
       status: { in: [JobStatus.PENDING, JobStatus.FAILED, JobStatus.PARTIALLY_FAILED, JobStatus.VALIDATION_FAILED] },
     };
     if (accountDbId) where.metaAccountId = accountDbId;

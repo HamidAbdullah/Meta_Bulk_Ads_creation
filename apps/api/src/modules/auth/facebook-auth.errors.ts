@@ -6,6 +6,7 @@ export type FacebookAuthStep =
   | 'verify_facebook_token'
   | 'resolve_user'
   | 'exchange_long_lived_token'
+  | 'store_user_token'
   | 'persist_facebook_account'
   | 'audit_log'
   | 'sync_user_profile'

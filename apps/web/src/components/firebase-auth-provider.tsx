@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
-import { onAuthStateChanged } from 'firebase/auth';
+import { onIdTokenChanged } from 'firebase/auth';
 import { getFirebaseAuth, isFirebaseConfigured } from '@/lib/firebase/config';
 
 /**
@@ -12,8 +12,25 @@ export function FirebaseAuthProvider({ children }: { children: React.ReactNode }
   useEffect(() => {
     if (!isFirebaseConfigured()) return;
     const auth = getFirebaseAuth();
-    const unsub = onAuthStateChanged(auth, () => {
-      /* Session bridge: app JWT is source of truth for API calls */
+    const unsub = onIdTokenChanged(auth, async (user) => {
+      try {
+        if (!user) {
+          await fetch('/api/auth/firebase/session', { method: 'DELETE' });
+          return;
+        }
+
+        const idToken = await user.getIdToken();
+        await fetch('/api/auth/firebase/session', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            idToken,
+            fullName: user.displayName,
+          }),
+        });
+      } catch {
+        /* The explicit sign-in flow surfaces user-facing errors. */
+      }
     });
     return () => unsub();
   }, []);

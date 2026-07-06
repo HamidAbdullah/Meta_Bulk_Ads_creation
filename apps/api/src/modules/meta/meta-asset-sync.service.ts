@@ -1,16 +1,14 @@
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import {
   META_AUTH_ERROR_CODES,
   META_AUTH_MESSAGES,
   META_FACEBOOK_POPUP_SCOPES,
   META_LOGIN_OPTIONAL_SCOPES,
-  META_LOGIN_REQUIRED_SCOPES,
   metaAuthMessageFromGraph,
 } from '@bulk-ads/shared';
 import { FacebookTokenStatus } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MetaApiService } from './meta-api.service';
-import { MetaAppCredentialsService } from './meta-app-credentials.service';
 import { TokenEncryptionService } from '../../common/services/token-encryption.service';
 import { isMockMeta } from '../../config/local.config';
 
@@ -31,65 +29,21 @@ export interface SyncAllAssetsOptions {
 }
 
 @Injectable()
-export class MetaAssetSyncService implements OnModuleInit {
+export class MetaAssetSyncService {
   private readonly logger = new Logger(MetaAssetSyncService.name);
-  private refreshTimer?: NodeJS.Timeout;
 
   constructor(
     private prisma: PrismaService,
     private metaApi: MetaApiService,
     private encryption: TokenEncryptionService,
-    private metaAppCredentials: MetaAppCredentialsService,
   ) {}
-
-  onModuleInit() {
-    this.refreshTimer = setInterval(() => {
-      void this.refreshExpiringTokens().catch((err) =>
-        this.logger.warn({ err: (err as Error).message }, 'Periodic token refresh failed'),
-      );
-    }, 60 * 60 * 1000);
-  }
-
-  async refreshExpiringTokens() {
-    const threshold = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
-    const accounts = await this.prisma.facebookAccount.findMany({
-      where: {
-        tokenStatus: FacebookTokenStatus.ACTIVE,
-        tokenExpiresAt: { lte: threshold },
-      },
-    });
-    for (const account of accounts) {
-      try {
-        const token = this.encryption.decrypt(account.accessTokenEncrypted);
-        const refreshed = await this.metaApi.refreshLongLivedToken(token);
-        const expiresAt = refreshed.expiresIn
-          ? new Date(Date.now() + refreshed.expiresIn * 1000)
-          : new Date(Date.now() + 60 * 24 * 60 * 60 * 1000);
-        await this.prisma.facebookAccount.update({
-          where: { id: account.id },
-          data: {
-            accessTokenEncrypted: this.encryption.encrypt(refreshed.accessToken),
-            tokenExpiresAt: expiresAt,
-            tokenStatus: FacebookTokenStatus.ACTIVE,
-          },
-        });
-        await this.syncLegacyMetaAccounts(account.userId, account.id, refreshed.accessToken, expiresAt);
-      } catch (err) {
-        this.logger.warn({ accountId: account.id, err: (err as Error).message }, 'Token refresh failed');
-        await this.prisma.facebookAccount.update({
-          where: { id: account.id },
-          data: { tokenStatus: FacebookTokenStatus.EXPIRED },
-        });
-      }
-    }
-  }
 
   async syncAllAssets(
     organizationId: string,
     userId: string,
     facebookAccountId: string,
     accessToken: string,
-    tokenExpiresAt: Date,
+    tokenExpiresAt: Date | null,
     facebookUserId: string,
     profileHint?: { name?: string; email?: string; pictureUrl?: string },
     options?: SyncAllAssetsOptions,
@@ -97,7 +51,6 @@ export class MetaAssetSyncService implements OnModuleInit {
     const adAccountsOnly = options?.adAccountsOnly === true;
     const supplementaryOnly = options?.supplementaryOnly === true;
     const encrypted = this.encryption.encrypt(accessToken);
-    const credentials = await this.metaAppCredentials.resolveForUser(userId);
     const warnings: string[] = [];
 
     this.logger.log(
@@ -116,7 +69,7 @@ export class MetaAssetSyncService implements OnModuleInit {
 
     if (!supplementaryOnly) {
       try {
-        const profile = await this.metaApi.getUserProfile(accessToken, credentials);
+        const profile = await this.metaApi.getUserProfile(accessToken);
         await this.prisma.facebookAccount.update({
           where: { id: facebookAccountId },
           data: {
@@ -154,7 +107,6 @@ export class MetaAssetSyncService implements OnModuleInit {
           accessToken,
           tokenExpiresAt,
           facebookUserId,
-          credentials,
         );
       } catch (err) {
         const raw = (err as Error).message;
@@ -196,7 +148,7 @@ export class MetaAssetSyncService implements OnModuleInit {
 
     // Fetch pages independently — requires pages_show_list scope
     try {
-      pages = await this.metaApi.getFacebookPages(accessToken, credentials);
+      pages = await this.metaApi.getFacebookPages(accessToken);
     } catch (err) {
       const raw = (err as Error).message;
       warnings.push(`Pages sync skipped: ${raw}`);
@@ -205,7 +157,7 @@ export class MetaAssetSyncService implements OnModuleInit {
 
     // Fetch businesses independently — requires business_management scope
     try {
-      businesses = await this.metaApi.getBusinesses(accessToken, credentials);
+      businesses = await this.metaApi.getBusinesses(accessToken);
     } catch (err) {
       const raw = (err as Error).message;
       warnings.push(`Business Managers sync skipped: ${raw}`);
@@ -238,11 +190,7 @@ export class MetaAssetSyncService implements OnModuleInit {
         },
       });
 
-      const ig = await this.metaApi.getInstagramBusinessAccount(
-        accessToken,
-        page.id,
-        credentials,
-      );
+      const ig = await this.metaApi.getInstagramBusinessAccount(accessToken, page.id);
       if (ig?.id) {
         instagramCount += 1;
         await this.prisma.instagramAccount.upsert({
@@ -369,9 +317,6 @@ export class MetaAssetSyncService implements OnModuleInit {
     );
 
     if (warnIfNoAdAccounts && adAccounts.length === 0) {
-      const credsHint = warnings.some(
-        (w) => w.includes('appsecret_proof') || w.includes('META_APP_SECRET'),
-      );
       const permissionHint = warnings.some(
         (w) =>
           w.includes('(#100)') ||
@@ -380,11 +325,9 @@ export class MetaAssetSyncService implements OnModuleInit {
           w.includes('ads_management') ||
           w.includes('permission'),
       );
-      result.userMessage = credsHint
-        ? META_AUTH_MESSAGES[META_AUTH_ERROR_CODES.APP_CREDENTIALS_MISMATCH]
-        : permissionHint
-          ? META_AUTH_MESSAGES[META_AUTH_ERROR_CODES.PERMISSION_MISSING]
-          : META_AUTH_MESSAGES[META_AUTH_ERROR_CODES.NO_AD_ACCOUNTS];
+      result.userMessage = permissionHint
+        ? META_AUTH_MESSAGES[META_AUTH_ERROR_CODES.PERMISSION_MISSING]
+        : META_AUTH_MESSAGES[META_AUTH_ERROR_CODES.NO_AD_ACCOUNTS];
     }
 
     return result;
@@ -492,14 +435,12 @@ export class MetaAssetSyncService implements OnModuleInit {
     userId: string,
     facebookAccountId: string,
     accessToken: string,
-    tokenExpiresAt: Date,
+    tokenExpiresAt: Date | null,
     facebookUserId: string,
-    credentials?: Awaited<ReturnType<MetaAppCredentialsService['resolveForUser']>>,
   ) {
     const encrypted = this.encryption.encrypt(accessToken);
-    const creds = credentials ?? (await this.metaAppCredentials.resolveForUser(userId));
 
-    const remote = await this.metaApi.getAdAccounts(accessToken, creds);
+    const remote = await this.metaApi.getAdAccounts(accessToken);
 
     const REQUIRED_SCOPES_FOR_ADS: string[] = [...META_FACEBOOK_POPUP_SCOPES];
 
@@ -507,7 +448,7 @@ export class MetaAssetSyncService implements OnModuleInit {
     // This is the FIRST thing to check — it tells us exactly what the user granted.
     // If ads_management is missing, Marketing API calls will fail with (#100).
     try {
-      const perms = await this.metaApi.getGrantedPermissions(accessToken, creds);
+      const perms = await this.metaApi.getGrantedPermissions(accessToken);
       const granted = perms.filter((p) => p.status === 'granted').map((p) => p.permission);
       const declined = perms.filter((p) => p.status === 'declined').map((p) => p.permission);
       const missing = REQUIRED_SCOPES_FOR_ADS.filter((s) => !granted.includes(s));
@@ -564,33 +505,6 @@ export class MetaAssetSyncService implements OnModuleInit {
       this.logger.warn(
         { facebookUserId, err: (err as Error).message },
         '[AdAccountSync] Could not fetch /me/permissions — continuing',
-      );
-    }
-
-    // ── Token inspection via debug_token ──────────────────────────────────────
-    try {
-      const inspection = await this.metaApi.inspectAccessToken(accessToken, creds);
-      this.logger.log(
-        {
-          facebookUserId,
-          organizationId,
-          tokenIsValid: inspection.isValid,
-          tokenAppId: inspection.appId,
-          tokenExpiry: inspection.expiresAt
-            ? new Date(inspection.expiresAt * 1000).toISOString()
-            : null,
-          scopesFromDebugToken: inspection.scopes ?? [],
-          missingScopesFromDebugToken: REQUIRED_SCOPES_FOR_ADS.filter(
-            (s) => !(inspection.scopes ?? []).includes(s),
-          ),
-          note: 'debug_token scopes may be a subset of actual granted scopes — /me/permissions is more authoritative',
-        },
-        '[AdAccountSync] debug_token inspection',
-      );
-    } catch (err) {
-      this.logger.warn(
-        { err: (err as Error).message },
-        '[AdAccountSync] Could not inspect token via debug_token — continuing',
       );
     }
 
@@ -670,7 +584,13 @@ export class MetaAssetSyncService implements OnModuleInit {
       });
 
       await this.prisma.metaAccount.upsert({
-        where: { organizationId_metaAccountId: { organizationId, metaAccountId: metaAdAccountId } },
+        where: {
+          organizationId_userId_metaAccountId: {
+            organizationId,
+            userId,
+            metaAccountId: metaAdAccountId,
+          },
+        },
         update: {
           accountName: ad.name,
           accessToken: encrypted,
@@ -728,12 +648,13 @@ export class MetaAssetSyncService implements OnModuleInit {
     }
 
     const primaryFacebook = await this.prisma.facebookAccount.findFirst({
-      where: { organizationId, isPrimary: true },
+      where: { organizationId, userId, isPrimary: true },
     });
     if (primaryFacebook?.id === facebookAccountId) {
       await this.prisma.metaAccount.updateMany({
         where: {
           organizationId,
+          userId,
           isActive: true,
           facebookAccountId: { not: facebookAccountId },
         },
@@ -743,14 +664,14 @@ export class MetaAssetSyncService implements OnModuleInit {
 
     if (!isMockMeta()) {
       await this.prisma.metaAccount.updateMany({
-        where: { organizationId, metaAccountId: 'demo-account' },
+        where: { organizationId, userId, metaAccountId: 'demo-account' },
         data: { isActive: false },
       });
     }
 
     // Log final DB state
     const finalDbAccounts = await this.prisma.metaAccount.findMany({
-      where: { organizationId, isActive: true },
+      where: { organizationId, userId, isActive: true },
       select: { id: true, metaAccountId: true, accountName: true },
     });
     this.logger.log(
@@ -764,18 +685,5 @@ export class MetaAssetSyncService implements OnModuleInit {
     );
 
     return adAccounts;
-  }
-
-  private async syncLegacyMetaAccounts(
-    userId: string,
-    facebookAccountId: string,
-    accessToken: string,
-    tokenExpiresAt: Date,
-  ) {
-    const encrypted = this.encryption.encrypt(accessToken);
-    await this.prisma.metaAccount.updateMany({
-      where: { userId, facebookAccountId },
-      data: { accessToken: encrypted, tokenExpiresAt },
-    });
   }
 }

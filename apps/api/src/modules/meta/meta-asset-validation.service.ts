@@ -4,7 +4,6 @@ import { requiresInstagramForPlacements } from '@bulk-ads/shared';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MetaApiService } from './meta-api.service';
 import { MetaService } from './meta.service';
-import { MetaAppCredentialsService } from './meta-app-credentials.service';
 import { isMockMeta } from '../../config/local.config';
 import { getMetaCreativePlacementMode } from '../../config/meta-creative.config';
 import type {
@@ -21,7 +20,6 @@ export class MetaAssetValidationService {
     private prisma: PrismaService,
     private metaApi: MetaApiService,
     private metaService: MetaService,
-    private metaAppCredentials: MetaAppCredentialsService,
     private config: ConfigService,
   ) {}
 
@@ -34,7 +32,7 @@ export class MetaAssetValidationService {
     const requiresInstagram = requiresInstagramForPlacements(placementMode);
 
     const account = await this.prisma.metaAccount.findFirst({
-      where: { id: metaAccountDbId, organizationId, isActive: true },
+      where: { id: metaAccountDbId, organizationId, ...(userId ? { userId } : {}), isActive: true },
     });
     if (!account) {
       return this.fail(placementMode, requiresInstagram, null, null, null, this.emptyChecks(requiresInstagram), {
@@ -51,18 +49,27 @@ export class MetaAssetValidationService {
     };
 
     const pageRow = await this.prisma.facebookPage.findFirst({
-      where: { isSelected: true, facebookAccount: { organizationId } },
+      where: {
+        isSelected: true,
+        facebookAccount: {
+          organizationId,
+          ...(userId ? { userId } : {}),
+        },
+      },
       orderBy: { updatedAt: 'desc' },
     });
     const igRow = await this.prisma.instagramAccount.findFirst({
-      where: { isSelected: true, facebookAccount: { organizationId } },
+      where: {
+        isSelected: true,
+        facebookAccount: {
+          organizationId,
+          ...(userId ? { userId } : {}),
+        },
+      },
       orderBy: { updatedAt: 'desc' },
     });
 
-    const envPageId = this.config.get('META_PAGE_ID')?.trim();
-    const envInstagramId = this.config.get('META_INSTAGRAM_USER_ID')?.trim();
-
-    const pageId = pageRow?.pageId ?? envPageId;
+    const pageId = pageRow?.pageId;
     const pageRef: MetaLaunchAssetRef | null = pageId
       ? {
           id: pageRow?.id ?? pageId,
@@ -71,7 +78,7 @@ export class MetaAssetValidationService {
         }
       : null;
 
-    let instagramId = requiresInstagram ? igRow?.instagramId ?? envInstagramId : undefined;
+    let instagramId = requiresInstagram ? igRow?.instagramId : undefined;
     const instagramRef: MetaLaunchAssetRef | null =
       instagramId && requiresInstagram
         ? {
@@ -110,7 +117,7 @@ export class MetaAssetValidationService {
 
     let accessToken: string;
     try {
-      accessToken = await this.metaService.getAccessToken(account.id);
+      accessToken = await this.metaService.getAccessToken(account.id, userId);
     } catch (err) {
       return this.fail(placementMode, requiresInstagram, adAccountRef, pageRef, instagramRef, this.emptyChecks(requiresInstagram), {
         code: 'TOKEN_ERROR',
@@ -119,17 +126,8 @@ export class MetaAssetValidationService {
       });
     }
 
-    let credentials;
-    try {
-      credentials = userId
-        ? await this.metaAppCredentials.resolveForUser(userId)
-        : this.metaAppCredentials.resolveFromEnv();
-    } catch {
-      credentials = this.metaAppCredentials.resolveFromEnv();
-    }
-
     if (requiresInstagram && !instagramId) {
-      const linked = await this.metaApi.getInstagramBusinessAccount(accessToken, pageId, credentials);
+      const linked = await this.metaApi.getInstagramBusinessAccount(accessToken, pageId);
       if (linked?.id) {
         instagramId = linked.id;
         if (instagramRef) {
@@ -159,22 +157,21 @@ export class MetaAssetValidationService {
 
     const [promotePages, instagramAccounts, pageLinkedIg, adAccountBusiness, pageBusiness] =
       await Promise.all([
-        this.metaApi.listAdAccountPromotePages(accessToken, account.metaAccountId, credentials),
+        this.metaApi.listAdAccountPromotePages(accessToken, account.metaAccountId),
         requiresInstagram
-          ? this.metaApi.listAdAccountInstagramAccounts(accessToken, account.metaAccountId, credentials)
+          ? this.metaApi.listAdAccountInstagramAccounts(accessToken, account.metaAccountId)
           : Promise.resolve([]),
         requiresInstagram
-          ? this.metaApi.getInstagramBusinessAccount(accessToken, pageId, credentials)
+          ? this.metaApi.getInstagramBusinessAccount(accessToken, pageId)
           : Promise.resolve(null),
         requiresInstagram
           ? this.metaApi.getNodeBusiness(
               accessToken,
               `act_${account.metaAccountId.replace(/^act_/, '')}`,
-              credentials,
             )
           : Promise.resolve(null),
         requiresInstagram
-          ? this.metaApi.getNodeBusiness(accessToken, pageId, credentials)
+          ? this.metaApi.getNodeBusiness(accessToken, pageId)
           : Promise.resolve(null),
       ]);
 

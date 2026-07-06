@@ -53,7 +53,7 @@ export class AdCreationProcessor extends WorkerHost {
     const creativeId = group.metaCreative?.metaCreativeId;
     if (!creativeId) throw new Error('Creative not found');
 
-    const accessToken = await this.metaService.getAccessToken(uploadJob.metaAccountId);
+    const accessToken = await this.metaService.getAccessToken(uploadJob.metaAccountId, uploadJob.userId);
     const status = uploadJob.publishStatus === 'PUBLISH' ? 'ACTIVE' : 'PAUSED';
 
     const result = await this.metaApi.createAd(accessToken, uploadJob.metaAccount.metaAccountId, {

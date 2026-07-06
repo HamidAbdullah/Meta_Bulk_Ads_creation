@@ -8,11 +8,11 @@ const next = require('next');
 const httpProxy = require('http-proxy');
 
 const dev = process.env.NODE_ENV !== 'production';
-const hostname = process.env.HOSTNAME || 'localhost';
-const port = parseInt(process.env.PORT || '3000', 10);
+const hostname = process.env.WEB_HOST || process.env.HOST || 'localhost';
+const port = parseInt(process.env.WEB_PORT || process.env.NEXT_PORT || '3000', 10);
 const apiOrigin = process.env.API_PROXY_TARGET || 'http://localhost:4000';
 
-const app = next({ dev, hostname, port });
+const app = next({ dev, hostname, port, dir: __dirname });
 const handle = app.getRequestHandler();
 
 const proxy = httpProxy.createProxyServer({
@@ -43,6 +43,7 @@ function shouldProxy(pathname) {
 }
 
 app.prepare().then(() => {
+  const handleUpgrade = app.getUpgradeHandler();
   const server = createServer((req, res) => {
     const pathname = normalizeProxyUrl(req);
 
@@ -60,10 +61,14 @@ app.prepare().then(() => {
       proxy.ws(req, socket, head);
       return;
     }
+    if (pathname.startsWith('/_next/webpack-hmr')) {
+      handleUpgrade(req, socket, head);
+      return;
+    }
     socket.destroy();
   });
 
-  server.listen(port, () => {
+  server.listen(port, hostname, () => {
     console.log(`> Web ready on http://${hostname}:${port}`);
     console.log(`> Proxying /api/v1 and /socket.io → ${apiOrigin}`);
   });

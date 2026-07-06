@@ -24,6 +24,7 @@ import {
   Palette,
   Target,
 } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import { useAuthStore } from '@/stores/auth-store';
 import { clearLocalSession } from '@/lib/session-cleanup';
 import { signOutFirebase } from '@/lib/firebase/facebook-auth';
@@ -38,7 +39,15 @@ import { queryKeys, withMetaAccountParam } from '@/lib/query-keys';
 import { api } from '@/lib/api';
 import type { DatePreset } from '@/lib/intelligence-types';
 
-type NavItem = { href: string; label: string; icon: typeof LayoutDashboard };
+export type AppShellUser = {
+  id: string;
+  email: string | null;
+  fullName: string | null;
+  role: string;
+  status: string;
+};
+
+type NavItem = { href: string; label: string; icon: LucideIcon };
 
 const intelligenceNav: NavItem[] = [
   { href: '/dashboard', label: 'Briefing', icon: LayoutDashboard },
@@ -97,6 +106,7 @@ function SidebarFooter({
   pathname,
   user,
   facebook,
+  supabaseUser,
   theme,
   toggle,
   onSignOut,
@@ -104,10 +114,13 @@ function SidebarFooter({
   pathname: string;
   user: ReturnType<typeof useAuthStore.getState>['user'];
   facebook: ReturnType<typeof useAuthStore.getState>['facebook'];
+  supabaseUser: AppShellUser;
   theme: string;
   toggle: () => void;
   onSignOut: () => void;
 }) {
+  const displayEmail = supabaseUser.email ?? getDisplayEmail(user, facebook) ?? 'Signed in';
+
   return (
     <div className="shrink-0 border-t border-border/60 p-4 space-y-2 bg-card/60 backdrop-blur">
       {facebook?.pictureUrl ? (
@@ -116,13 +129,13 @@ function SidebarFooter({
           <div className="min-w-0 flex-1">
             <p className="text-xs font-semibold truncate">{facebook.name ?? 'Facebook'}</p>
             <p className="text-[10px] text-muted-foreground truncate">
-              {getDisplayEmail(user, facebook)}
+              {displayEmail}
             </p>
           </div>
         </div>
       ) : (
         <p className="text-xs text-muted-foreground truncate px-1 py-1">
-          {getDisplayEmail(user, facebook)}
+          {supabaseUser.fullName ? `${supabaseUser.fullName} · ${displayEmail}` : displayEmail}
         </p>
       )}
       <Link
@@ -148,12 +161,18 @@ function SidebarFooter({
   );
 }
 
-export function AppShell({ children }: { children: React.ReactNode }) {
+export function AppShell({
+  children,
+  supabaseUser,
+}: {
+  children: React.ReactNode;
+  supabaseUser: AppShellUser;
+}) {
   const pathname = usePathname();
   const router = useRouter();
   const qc = useQueryClient();
   const token = useAuthStore((s) => s.accessToken);
-  const { user, refreshToken, facebook } = useAuthStore();
+  const { user, facebook } = useAuthStore();
   const filterAccountId = useMetaStore((s) => s.filterAccountId);
   const { theme, toggle } = useTheme();
   const isAdmin = user?.roleName === 'ADMIN';
@@ -249,11 +268,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   );
 
   const handleSignOut = async () => {
-    try {
-      if (refreshToken) await api.post('/auth/logout', { refreshToken });
-    } catch {
-      /* ignore */
-    }
     if (isFirebaseConfigured()) {
       try {
         await signOutFirebase();
@@ -261,8 +275,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         /* ignore */
       }
     }
+    try {
+      await fetch('/api/auth/firebase/session', { method: 'DELETE' });
+    } catch {
+      /* ignore */
+    }
     clearLocalSession();
-    router.push('/login');
+    router.refresh();
+    router.push('/auth/sign-in');
   };
 
   const pageLabel =
@@ -343,6 +363,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         pathname={pathname}
         user={user}
         facebook={facebook}
+        supabaseUser={supabaseUser}
         theme={theme}
         toggle={toggle}
         onSignOut={handleSignOut}

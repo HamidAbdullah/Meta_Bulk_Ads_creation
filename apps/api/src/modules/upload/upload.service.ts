@@ -46,7 +46,7 @@ export class UploadService {
     files: Express.Multer.File[],
     relativePaths?: string[],
   ) {
-    const job = await this.getJobForOrg(jobId, user.orgId);
+    const job = await this.getJobForOrg(jobId, user.orgId, user.id);
     await this.prisma.uploadJob.update({
       where: { id: jobId },
       data: { status: JobStatus.VALIDATING },
@@ -59,7 +59,7 @@ export class UploadService {
 
     try {
       const report = await this.validation.validateFromUpload(files, relativePaths);
-      const objectiveCheck = await this.metaObjectiveService.validateJob(user.orgId, {
+      const objectiveCheck = await this.metaObjectiveService.validateJob(user.orgId, user.id, {
         campaignId: job.campaignId,
         adSetId: job.adSetId,
         cta: job.cta,
@@ -111,7 +111,7 @@ export class UploadService {
     const startedAt = Date.now();
     this.logger.log({ jobId, orgId: user.orgId, publishStatus: dto.publishStatus }, 'Launch requested');
 
-    const job = await this.getJobForOrg(jobId, user.orgId);
+    const job = await this.getJobForOrg(jobId, user.orgId, user.id);
 
     if (job.status === JobStatus.PROCESSING || job.status === JobStatus.QUEUED) {
       throw new ConflictException('Job is already processing');
@@ -144,7 +144,7 @@ export class UploadService {
     }
 
     try {
-      const objectiveCheck = await this.metaObjectiveService.validateJob(user.orgId, {
+      const objectiveCheck = await this.metaObjectiveService.validateJob(user.orgId, user.id, {
         campaignId: job.campaignId,
         adSetId: job.adSetId,
         cta: job.cta,
@@ -246,7 +246,7 @@ export class UploadService {
     user: AuthUser,
     checkpoint: Record<string, unknown>,
   ) {
-    const job = await this.getJobForOrg(jobId, user.orgId);
+    const job = await this.getJobForOrg(jobId, user.orgId, user.id);
     const merged = {
       ...(typeof job.draftCheckpoint === 'object' && job.draftCheckpoint !== null
         ? (job.draftCheckpoint as Record<string, unknown>)
@@ -324,8 +324,8 @@ export class UploadService {
     });
   }
 
-  private async getJobForOrg(jobId: string, organizationId: string) {
-    const job = await this.prisma.uploadJob.findFirst({ where: { id: jobId, organizationId } });
+  private async getJobForOrg(jobId: string, organizationId: string, userId: string) {
+    const job = await this.prisma.uploadJob.findFirst({ where: { id: jobId, organizationId, userId } });
     if (!job) throw new NotFoundException('Job not found');
     return job;
   }

@@ -268,7 +268,7 @@ model FacebookAccount {
   createdAt            DateTime            @default(now()) @map("created_at")
   updatedAt            DateTime            @updatedAt @map("updated_at")
 
-  @@unique([organizationId, facebookUserId])
+  @@unique([organizationId, userId, facebookUserId])
   @@index([userId])
   @@index([organizationId])
   @@map("facebook_accounts")
@@ -370,7 +370,7 @@ model MetaAccount {
   createdAt         DateTime         @default(now()) @map("created_at")
   updatedAt         DateTime         @updatedAt @map("updated_at")
 
-  @@unique([organizationId, metaAccountId])
+  @@unique([organizationId, userId, metaAccountId])
   @@index([userId])
   @@index([organizationId])
   @@map("meta_accounts")

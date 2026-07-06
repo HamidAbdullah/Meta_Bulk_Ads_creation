@@ -14,6 +14,59 @@ interface ManualTokenConnectProps {
   disabled?: boolean;
 }
 
+type MetaConnectErrorDetails = {
+  fix?: string;
+  fbtrace_id?: string;
+  missingScopes?: string[];
+  causeCode?: string;
+  tokenExpiresAt?: string | null;
+  dataAccessExpiresAt?: string | null;
+};
+
+function asMetaConnectDetails(value: unknown): MetaConnectErrorDetails {
+  return typeof value === 'object' && value !== null ? (value as MetaConnectErrorDetails) : {};
+}
+
+function formatMetaConnectError(err: unknown): string {
+  if (!(err instanceof ApiError)) return 'Failed to connect with token';
+
+  const details = asMetaConnectDetails(err.details);
+  const missingScopes = details.missingScopes?.length
+    ? ` Missing scopes: ${details.missingScopes.join(', ')}.`
+    : '';
+  const trace = details.fbtrace_id ? ` Meta trace: ${details.fbtrace_id}.` : '';
+  const cause = details.causeCode ? ` (${details.causeCode})` : '';
+
+  switch (err.code) {
+    case 'TOKEN_EXPIRED':
+      return `Access token expired. Generate a new Meta user access token and connect again.${trace}`;
+    case 'TOKEN_INVALID':
+      return `Meta rejected this access token. Generate a new token for the configured Meta app and connect again.${trace}`;
+    case 'DATA_ACCESS_EXPIRED':
+      return `Meta data access has expired. Reauthorize the app and generate a new access token.${trace}`;
+    case 'APP_CREDENTIALS_MISMATCH':
+      return `This token belongs to a different Meta app. Use a token generated for the configured Meta App ID.${trace}`;
+    case 'META_APP_CREDENTIALS_REQUIRED':
+      return 'Meta App ID and App Secret are required before validating an access token.';
+    case 'PERMISSION_MISSING':
+      return `Required Meta permissions are missing.${missingScopes}${details.fix ? ` ${details.fix}` : ''}${trace}`;
+    case 'NO_AD_ACCOUNTS':
+      return `No ad accounts were found for this token.${details.fix ? ` ${details.fix}` : ''}${trace}`;
+    case 'ACCOUNT_NOT_AUTHORIZED':
+      return `The requested ad account is not available to this token.${trace}`;
+    case 'META_RATE_LIMITED':
+      return `Meta rate limit reached. Wait a few minutes and retry.${trace}`;
+    case 'META_TIMEOUT':
+      return `Meta did not respond before the request timed out${cause}. Retry in a moment.`;
+    case 'META_NETWORK_ERROR':
+      return `Could not reach Meta Graph API${cause}. Check network, DNS, proxy, or SSL settings and retry.`;
+    case 'META_GRAPH_UNAVAILABLE':
+      return `Meta Graph API is temporarily unavailable. Retry in a moment.${trace}`;
+    default:
+      return err.message;
+  }
+}
+
 export function ManualTokenConnect({ authToken, onMessage, disabled }: ManualTokenConnectProps) {
   const qc = useQueryClient();
   const [accessToken, setAccessToken] = useState('');
@@ -46,7 +99,7 @@ export function ManualTokenConnect({ authToken, onMessage, disabled }: ManualTok
       qc.invalidateQueries({ queryKey: ['meta-facebook-accounts'] });
     },
     onError: (err) => {
-      onMessage(err instanceof ApiError ? err.message : 'Failed to connect with token', true);
+      onMessage(formatMetaConnectError(err), true);
     },
   });
 

@@ -22,13 +22,18 @@ export interface MetaAuthUserMessage {
 
 export function metaAuthMessageFromGraph(raw: string): MetaAuthUserMessage | null {
   const lower = raw.toLowerCase();
-  if (lower.includes('appsecret_proof') || lower.includes('invalid client')) {
+  if (
+    lower.includes('appsecret_proof') ||
+    lower.includes('invalid client') ||
+    lower.includes('app_id in the input_token did not match the viewing app') ||
+    lower.includes('input_token did not match the viewing app')
+  ) {
     return {
       code: META_AUTH_ERROR_CODES.APP_CREDENTIALS_MISMATCH,
-      title: 'Meta app configuration mismatch',
+      title: 'Meta app mismatch',
       message:
-        'Your Meta App Secret does not match the app used for Facebook login. Any Facebook user can sign in once this is fixed.',
-      fix: 'In Meta → Settings → Basic, copy App ID and App Secret into .env (META_APP_ID, META_APP_SECRET) and Firebase Authentication → Facebook (same values).',
+        'This Facebook access token was generated for a different Meta app than the one configured on the server.',
+      fix: 'Generate the token from the same Meta app configured in META_APP_ID / META_APP_SECRET.',
     };
   }
   if (lower.includes('expired') || lower.includes('session has expired')) {

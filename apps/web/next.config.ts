@@ -30,6 +30,16 @@ const combinedEnv = {
   ...process.env,
 };
 
+for (const key of [
+  'NEXT_PUBLIC_SUPABASE_URL',
+  'NEXT_PUBLIC_SUPABASE_ANON_KEY',
+  'SUPABASE_SERVICE_ROLE_KEY',
+]) {
+  if (!process.env[key] && combinedEnv[key]) {
+    process.env[key] = combinedEnv[key];
+  }
+}
+
 function env(key: string): string {
   return combinedEnv[key] ?? '';
 }
@@ -57,6 +67,8 @@ const nextConfig: NextConfig = {
     NEXT_PUBLIC_FACEBOOK_LOGIN_CONFIG_ID: env('NEXT_PUBLIC_FACEBOOK_LOGIN_CONFIG_ID'),
     NEXT_PUBLIC_FIREBASE_AUTH_REDIRECT_URI: env('NEXT_PUBLIC_FIREBASE_AUTH_REDIRECT_URI'),
     NEXT_PUBLIC_META_APP_ID: env('META_APP_ID'),
+    NEXT_PUBLIC_SUPABASE_URL: env('NEXT_PUBLIC_SUPABASE_URL'),
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: env('NEXT_PUBLIC_SUPABASE_ANON_KEY'),
   },
   async rewrites() {
     return [

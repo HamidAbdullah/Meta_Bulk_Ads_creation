@@ -4,7 +4,6 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { MetaApiService, normalizeMetaInsightsDatePreset, type MetaInsightsDatePreset, type MetaInsightsTimeRange } from '../meta/meta-api.service';
 import { parseOptionalMetaAccountDbId } from '../meta/meta-account-id.util';
 import { MetaService } from '../meta/meta.service';
-import { MetaAppCredentialsService } from '../meta/meta-app-credentials.service';
 import type { AuthUser } from '../../common/decorators/current-user.decorator';
 
 const DEMO_META_ACCOUNT_IDS = new Set(['demo-account', 'mock-ad-account']);
@@ -73,7 +72,6 @@ export class MetricsService {
     private prisma: PrismaService,
     private metaApi: MetaApiService,
     private metaService: MetaService,
-    private metaAppCredentials: MetaAppCredentialsService,
   ) {}
 
   async getDashboard(
@@ -230,7 +228,7 @@ export class MetricsService {
   ) {
     const accountDbId = parseOptionalMetaAccountDbId(metaAccountDbId, this.logger, 'metrics.adInsights');
     datePreset = normalizeMetaInsightsDatePreset(datePreset);
-    const account = await this.resolveMetaAccount(user.orgId, accountDbId);
+    const account = await this.resolveMetaAccount(user.orgId, user.id, accountDbId);
     if (!account) {
       return {
         available: false as const,
@@ -241,7 +239,7 @@ export class MetricsService {
 
     let accessToken: string;
     try {
-      accessToken = await this.metaService.getAccessToken(account.id);
+      accessToken = await this.metaService.getAccessToken(account.id, user.id);
     } catch (err) {
       return {
         available: false as const,
@@ -250,20 +248,8 @@ export class MetricsService {
       };
     }
 
-    let credentials;
     try {
-      credentials = await this.metaAppCredentials.resolveForUser(user.id);
-    } catch (err) {
-      return {
-        available: false as const,
-        reason: 'CONFIG_ERROR' as const,
-        message: (err as Error).message,
-        fix: 'Add META_APP_ID and META_APP_SECRET to .env (same app as Firebase Facebook login).',
-      };
-    }
-
-    try {
-      const granted = await this.metaApi.getGrantedPermissions(accessToken, credentials);
+      const granted = await this.metaApi.getGrantedPermissions(accessToken);
       const grantedNames = granted.filter((p) => p.status === 'granted').map((p) => p.permission);
       const hasAdsScope = ADS_INSIGHTS_SCOPES.some((scope) => grantedNames.includes(scope));
       if (!hasAdsScope) {
@@ -282,13 +268,11 @@ export class MetricsService {
           datePreset,
           timeRange,
           timeIncrement: 1,
-          credentials,
         }),
         this.metaApi.getAdAccountCampaignInsights(accessToken, account.metaAccountId, {
           datePreset,
           timeRange,
           limit: 25,
-          credentials,
         }),
       ]);
 
@@ -329,7 +313,6 @@ export class MetricsService {
           try {
             const pageMetrics = await this.metaApi.getPageInsights(accessToken, page.pageId, {
               datePreset,
-              credentials,
             });
             pageInsights = {
               pageId: page.pageId,
@@ -382,7 +365,7 @@ export class MetricsService {
     }
   }
 
-  private async resolveMetaAccount(organizationId: string, metaAccountDbId?: string) {
+  private async resolveMetaAccount(organizationId: string, userId: string, metaAccountDbId?: string) {
     const select = {
       id: true,
       metaAccountId: true,
@@ -404,7 +387,7 @@ export class MetricsService {
 
     if (metaAccountDbId) {
       const account = await this.prisma.metaAccount.findFirst({
-        where: { id: metaAccountDbId, organizationId, isActive: true },
+        where: { id: metaAccountDbId, organizationId, userId, isActive: true },
         select,
       });
       return account && !DEMO_META_ACCOUNT_IDS.has(account.metaAccountId)
@@ -419,13 +402,14 @@ export class MetricsService {
       },
     });
     const selected = org?.selectedMetaAccount;
-    if (selected?.isActive && !DEMO_META_ACCOUNT_IDS.has(selected.metaAccountId)) {
+    if (selected?.isActive && selected.userId === userId && !DEMO_META_ACCOUNT_IDS.has(selected.metaAccountId)) {
       return mapAccount(selected);
     }
 
     const fallback = await this.prisma.metaAccount.findFirst({
       where: {
         organizationId,
+        userId,
         isActive: true,
         NOT: { metaAccountId: { in: [...DEMO_META_ACCOUNT_IDS] } },
       },

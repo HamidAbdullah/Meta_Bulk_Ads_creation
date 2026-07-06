@@ -7,6 +7,7 @@ import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { FacebookAuthDto } from './dto/facebook-auth.dto';
+import { FirebaseEmailAuthDto } from './dto/firebase-email-auth.dto';
 import { Public } from '../../common/decorators/public.decorator';
 import { CurrentUser, AuthUser } from '../../common/decorators/current-user.decorator';
 
@@ -30,6 +31,13 @@ export class AuthController {
   @ApiOperation({ summary: 'Login with email and password' })
   login(@Body() dto: LoginDto, @Req() req: Request) {
     return this.authService.login(dto, req.ip, req.headers['user-agent']);
+  }
+
+  @Public()
+  @Post('firebase-email')
+  @ApiOperation({ summary: 'Create app session from Firebase email authentication' })
+  firebaseEmailLogin(@Body() dto: FirebaseEmailAuthDto, @Req() req: Request) {
+    return this.authService.firebaseEmailLogin(dto, req.ip, req.headers['user-agent']);
   }
 
   @Public()

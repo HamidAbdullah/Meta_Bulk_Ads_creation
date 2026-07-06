@@ -55,7 +55,7 @@ export class AssetUploadProcessor extends WorkerHost {
     const group = uploadJob.creativeGroups[0];
     if (!group) return;
 
-    const accessToken = await this.metaService.getAccessToken(uploadJob.metaAccountId);
+    const accessToken = await this.metaService.getAccessToken(uploadJob.metaAccountId, uploadJob.userId);
     const orgId = uploadJob.organizationId;
     const metaAccountId = uploadJob.metaAccount.metaAccountId;
 
