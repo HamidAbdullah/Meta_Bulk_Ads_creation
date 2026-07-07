@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createUserWithEmailAndPassword, updateProfile } from 'firebase/auth';
-import { CheckCircle2, Loader2, Lock, Mail, User } from 'lucide-react';
+import { CheckCircle2, Loader2, Mail, User } from 'lucide-react';
 import { clearLocalSession } from '@/lib/session-cleanup';
 import { createFirebaseEmailAppSession } from '@/lib/auth/firebase-email-session';
 import { getFirebaseAuth, isFirebaseConfigured } from '@/lib/firebase/config';
@@ -13,6 +13,7 @@ import { toast } from '@/components/ui/sonner';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { PasswordInput } from '@/components/ui/password-input';
 import { Label } from '@/components/ui/label';
 import { AuthBrandShell } from '@/components/auth/auth-brand-shell';
 
@@ -132,6 +133,7 @@ export default function SignUpPage() {
                   value={form.fullName}
                   onChange={(event) => updateField('fullName', event.target.value)}
                   autoComplete="name"
+                  placeholder="Jane Doe"
                   className="pl-9"
                   disabled={loading}
                 />
@@ -148,6 +150,7 @@ export default function SignUpPage() {
                   value={form.email}
                   onChange={(event) => updateField('email', event.target.value)}
                   autoComplete="email"
+                  placeholder="you@company.com"
                   className="pl-9"
                   disabled={loading}
                 />
@@ -156,34 +159,26 @@ export default function SignUpPage() {
 
             <div className="space-y-2">
               <Label htmlFor="password">Password</Label>
-              <div className="relative">
-                <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  id="password"
-                  type="password"
-                  value={form.password}
-                  onChange={(event) => updateField('password', event.target.value)}
-                  autoComplete="new-password"
-                  className="pl-9"
-                  disabled={loading}
-                />
-              </div>
+              <PasswordInput
+                id="password"
+                value={form.password}
+                onChange={(event) => updateField('password', event.target.value)}
+                autoComplete="new-password"
+                placeholder="At least 8 characters"
+                disabled={loading}
+              />
             </div>
 
             <div className="space-y-2">
               <Label htmlFor="confirmPassword">Confirm password</Label>
-              <div className="relative">
-                <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  id="confirmPassword"
-                  type="password"
-                  value={form.confirmPassword}
-                  onChange={(event) => updateField('confirmPassword', event.target.value)}
-                  autoComplete="new-password"
-                  className="pl-9"
-                  disabled={loading}
-                />
-              </div>
+              <PasswordInput
+                id="confirmPassword"
+                value={form.confirmPassword}
+                onChange={(event) => updateField('confirmPassword', event.target.value)}
+                autoComplete="new-password"
+                placeholder="Re-enter your password"
+                disabled={loading}
+              />
             </div>
 
             <Button type="submit" className="w-full gap-2" disabled={loading}>

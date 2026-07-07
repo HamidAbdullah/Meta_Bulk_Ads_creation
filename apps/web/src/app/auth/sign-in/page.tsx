@@ -13,6 +13,7 @@ import { toast } from '@/components/ui/sonner';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { PasswordInput } from '@/components/ui/password-input';
 import { Label } from '@/components/ui/label';
 import { AuthBrandShell } from '@/components/auth/auth-brand-shell';
 
@@ -107,6 +108,7 @@ function SignInForm() {
                   value={form.email}
                   onChange={(event) => updateField('email', event.target.value)}
                   autoComplete="email"
+                  placeholder="you@company.com"
                   className="pl-9"
                   disabled={loading}
                 />
@@ -114,19 +116,23 @@ function SignInForm() {
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="password">Password</Label>
-              <div className="relative">
-                <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  id="password"
-                  type="password"
-                  value={form.password}
-                  onChange={(event) => updateField('password', event.target.value)}
-                  autoComplete="current-password"
-                  className="pl-9"
-                  disabled={loading}
-                />
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="password">Password</Label>
+                <Link
+                  href="/auth/forgot-password"
+                  className="text-xs font-medium text-[#1877F2] hover:underline"
+                >
+                  Forgot password?
+                </Link>
               </div>
+              <PasswordInput
+                id="password"
+                value={form.password}
+                onChange={(event) => updateField('password', event.target.value)}
+                autoComplete="current-password"
+                placeholder="Enter your password"
+                disabled={loading}
+              />
             </div>
 
             <Button type="submit" className="w-full gap-2" disabled={loading}>

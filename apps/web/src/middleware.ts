@@ -8,7 +8,7 @@ const privateRoutePrefixes = [
   '/jobs',
 ];
 
-const authRoutePrefixes = ['/auth/sign-in', '/auth/sign-up', '/login'];
+const authRoutePrefixes = ['/auth/sign-in', '/auth/sign-up', '/auth/forgot-password', '/login'];
 
 function matchesPrefix(pathname: string, prefixes: string[]) {
   return prefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
