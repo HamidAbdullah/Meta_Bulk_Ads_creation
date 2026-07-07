@@ -3,6 +3,7 @@
 import { useEffect } from 'react';
 import { onIdTokenChanged } from 'firebase/auth';
 import { getFirebaseAuth, isFirebaseConfigured } from '@/lib/firebase/config';
+import { appPath } from '@/lib/app-path';
 
 /**
  * Keeps Firebase auth persistence in sync (browserLocalPersistence).
@@ -15,12 +16,12 @@ export function FirebaseAuthProvider({ children }: { children: React.ReactNode }
     const unsub = onIdTokenChanged(auth, async (user) => {
       try {
         if (!user) {
-          await fetch('/api/auth/firebase/session', { method: 'DELETE' });
+          await fetch(appPath('/api/auth/firebase/session'), { method: 'DELETE' });
           return;
         }
 
         const idToken = await user.getIdToken();
-        await fetch('/api/auth/firebase/session', {
+        await fetch(appPath('/api/auth/firebase/session'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

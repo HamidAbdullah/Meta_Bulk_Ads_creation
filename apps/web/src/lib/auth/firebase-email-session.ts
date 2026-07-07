@@ -1,5 +1,6 @@
 import type { User } from 'firebase/auth';
 import { api } from '@/lib/api';
+import { appPath } from '@/lib/app-path';
 import { useAuthStore, type AuthUser } from '@/stores/auth-store';
 
 type FirebaseCookieSessionResponse = {
@@ -30,7 +31,7 @@ export async function createFirebaseEmailAppSession(
   const fullName = options.fullName ?? firebaseUser.displayName ?? null;
 
   if (options.syncNextSession !== false) {
-    const response = await fetch('/api/auth/firebase/session', {
+    const response = await fetch(appPath('/api/auth/firebase/session'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ idToken, fullName }),
@@ -38,7 +39,10 @@ export async function createFirebaseEmailAppSession(
     const payload = (await response.json().catch(() => ({}))) as FirebaseCookieSessionResponse;
 
     if (!response.ok || !payload.success) {
-      throw new Error(payload.error ?? 'Unable to create Firebase app session.');
+      const errBody = payload as { error?: string; message?: string };
+      throw new Error(
+        errBody.error ?? errBody.message ?? 'Unable to create Firebase app session.',
+      );
     }
   }
 

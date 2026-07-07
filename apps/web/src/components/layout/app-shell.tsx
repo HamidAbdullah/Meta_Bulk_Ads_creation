@@ -37,6 +37,7 @@ import { getDisplayEmail } from '@/lib/display-identity';
 import { useMetaStore } from '@/stores/meta-store';
 import { queryKeys, withMetaAccountParam } from '@/lib/query-keys';
 import { api } from '@/lib/api';
+import { appPath } from '@/lib/app-path';
 import type { DatePreset } from '@/lib/intelligence-types';
 
 export type AppShellUser = {
@@ -276,7 +277,7 @@ export function AppShell({
       }
     }
     try {
-      await fetch('/api/auth/firebase/session', { method: 'DELETE' });
+      await fetch(appPath('/api/auth/firebase/session'), { method: 'DELETE' });
     } catch {
       /* ignore */
     }

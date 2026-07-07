@@ -1,11 +1,12 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useAuthStore } from '@/stores/auth-store';
 import { useAccountFilter } from '@/hooks/use-account-filter';
+import { useSyncCampaigns } from '@/hooks/use-sync-campaigns';
 import { queryKeys, withMetaAccountParam } from '@/lib/query-keys';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -66,23 +67,57 @@ function countByTab(items: CampaignRow[]): Partial<Record<StatusTabId, number>> 
 
 export default function CampaignsPage() {
   const token = useAuthStore((s) => s.accessToken);
-  const { filterAccountId, filterLabel } = useAccountFilter();
+  const { filterAccountId, filterLabel, accounts, accountsLoading } = useAccountFilter();
   const [tab, setTab] = useState<StatusTabId>('all');
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<SortKey>('newest');
   const [page, setPage] = useState(1);
+  const [syncError, setSyncError] = useState('');
+  const autoSyncedFor = useRef<string | null>(null);
+
+  const syncTargetId =
+    filterAccountId ?? accounts.find((a) => a.isSelected)?.id ?? accounts[0]?.id ?? null;
+  const syncAccountIds = useMemo(
+    () => (filterAccountId ? [filterAccountId] : accounts.map((a) => a.id)),
+    [filterAccountId, accounts],
+  );
+  const syncCampaigns = useSyncCampaigns(syncTargetId, syncAccountIds);
 
   useEffect(() => {
     setPage(1);
   }, [filterAccountId, tab, search, sort]);
 
-  const { data, isLoading, isFetching, refetch } = useQuery({
+  const { data, isLoading, isFetching, isFetched, refetch } = useQuery({
     queryKey: queryKeys.campaigns(filterAccountId),
     queryFn: () =>
       api.get<CampaignRow[]>(withMetaAccountParam('/campaigns', filterAccountId), token),
     enabled: Boolean(token),
     staleTime: 30_000,
   });
+
+  useEffect(() => {
+    if (
+      !syncAccountIds.length ||
+      accountsLoading ||
+      !isFetched ||
+      data?.length ||
+      syncCampaigns.isPending ||
+      autoSyncedFor.current === syncAccountIds.join(',')
+    ) {
+      return;
+    }
+    autoSyncedFor.current = syncAccountIds.join(',');
+    syncCampaigns.mutate(syncAccountIds, {
+      onError: (e: Error) => setSyncError(e.message),
+      onSuccess: () => setSyncError(''),
+    });
+  }, [
+    syncAccountIds,
+    accountsLoading,
+    isFetched,
+    data?.length,
+    syncCampaigns.isPending,
+  ]);
 
   const sortedData = useMemo(() => {
     const items = data ?? [];
@@ -114,6 +149,22 @@ export default function CampaignsPage() {
           </p>
         </div>
         <div className="flex gap-2">
+          {syncAccountIds.length > 0 && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={syncCampaigns.isPending}
+              onClick={() =>
+                syncCampaigns.mutate(syncAccountIds, {
+                  onError: (e: Error) => setSyncError(e.message),
+                  onSuccess: () => setSyncError(''),
+                })
+              }
+            >
+              <RefreshCw className={`h-4 w-4 mr-2 ${syncCampaigns.isPending ? 'animate-spin' : ''}`} />
+              {syncCampaigns.isPending ? 'Syncing from Meta…' : 'Sync from Meta'}
+            </Button>
+          )}
           <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching}>
             <RefreshCw className={`h-4 w-4 mr-2 ${isFetching ? 'animate-spin' : ''}`} />
             Refresh
@@ -126,6 +177,12 @@ export default function CampaignsPage() {
           </Button>
         </div>
       </div>
+
+      {syncError && (
+        <p className="text-sm text-destructive rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-2">
+          {syncError}
+        </p>
+      )}
 
       <div className="flex flex-col lg:flex-row gap-4 lg:items-center lg:justify-between">
         <StatusTabs value={tab} onChange={setTab} counts={counts} />
@@ -151,19 +208,35 @@ export default function CampaignsPage() {
         </div>
       </div>
 
-      {isLoading ? (
+      {isLoading || syncCampaigns.isPending ? (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {Array.from({ length: 6 }).map((_, i) => (
             <Skeleton key={i} className="h-36 w-full rounded-xl" />
           ))}
         </div>
+      ) : !accounts.length && !accountsLoading ? (
+        <EmptyState
+          icon={Megaphone}
+          title="Connect Meta first"
+          description="Link your Meta account and sync ad accounts before campaigns can appear here."
+          actionLabel="Connect Meta"
+          actionHref="/meta-assets"
+        />
       ) : !data?.length ? (
         <EmptyState
           icon={Megaphone}
-          title="No campaigns yet"
-          description="Connect Meta and sync ad accounts, then create or import campaigns."
-          actionLabel="Connect Meta"
-          actionHref="/meta-assets"
+          title="No campaigns in this workspace"
+          description="Campaigns are imported from Meta. Use Sync from Meta to pull your existing campaigns, or create a new one here."
+          actionLabel={syncAccountIds.length ? 'Sync from Meta' : undefined}
+          onAction={
+            syncAccountIds.length
+              ? () =>
+                  syncCampaigns.mutate(syncAccountIds, {
+                    onError: (e: Error) => setSyncError(e.message),
+                    onSuccess: () => setSyncError(''),
+                  })
+              : undefined
+          }
         />
       ) : filtered.length === 0 ? (
         <EmptyState

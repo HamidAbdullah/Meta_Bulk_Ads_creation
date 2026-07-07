@@ -38,7 +38,7 @@ export class CreativesService {
     const orgId = user.orgId;
     const accountDbId = parseOptionalMetaAccountDbId(metaAccountId, this.logger, 'creatives.list');
     datePreset = normalizeMetaInsightsDatePreset(datePreset);
-    const jobWhere: Record<string, unknown> = { organizationId: orgId };
+    const jobWhere: Record<string, unknown> = { organizationId: orgId, userId: user.id };
     if (accountDbId) jobWhere.metaAccountId = accountDbId;
     const pageNum = Math.max(1, Number(page) || 1);
     const limitNum = Math.min(Math.max(1, Number(limit) || 50), 200);

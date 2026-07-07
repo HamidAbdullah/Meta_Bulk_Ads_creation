@@ -30,13 +30,13 @@ export class CampaignsService {
 
   async listAll(user: AuthUser, metaAccountDbId?: string) {
     const accountDbId = parseOptionalMetaAccountDbId(metaAccountDbId, this.logger, 'campaigns.list');
-    const accounts = await this.metaService.listAccounts(user.orgId, user.id);
-    const accountIds = accountDbId
-      ? accounts.filter((a) => a.id === accountDbId).map((a) => a.id)
-      : accounts.map((a) => a.id);
 
     return this.prisma.campaign.findMany({
-      where: { organizationId: user.orgId, metaAccountId: { in: accountIds } },
+      where: {
+        organizationId: user.orgId,
+        metaAccount: { userId: user.id, isActive: true },
+        ...(accountDbId ? { metaAccountId: accountDbId } : {}),
+      },
       include: {
         metaAccount: { select: { accountName: true, metaAccountId: true } },
         _count: { select: { adSets: true, uploadJobs: true } },

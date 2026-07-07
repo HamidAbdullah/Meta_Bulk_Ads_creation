@@ -5,7 +5,7 @@ set -euo pipefail
 # Usage: sudo bash scripts/deploy-vps.sh [SERVER_IP]
 
 SERVER_IP="${1:-$(curl -sf ifconfig.me 2>/dev/null || hostname -I | awk '{print $1}')}"
-APP_DIR="${APP_DIR:-$HOME/Meta_Bulk_Ads_creation}"
+APP_DIR="${APP_DIR:-/root/Meta_Bulk_Ads_creation}"
 BASE_URL="http://${SERVER_IP}"
 
 echo "==> Deploying Bulk Ads to ${SERVER_IP}"

@@ -196,7 +196,7 @@ export default function CreativesPage() {
         <EmptyState
           icon={ImageIcon}
           title="No creatives yet"
-          description="Upload a bulk job to generate ad creatives for your campaigns."
+          description="This page lists creatives from bulk upload jobs — not your full Meta Ads Library. Run a bulk upload to create and publish ad creatives."
           actionLabel="Start bulk upload"
           actionHref="/upload-job?fresh=1"
         />

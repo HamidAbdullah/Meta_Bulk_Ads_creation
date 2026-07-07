@@ -42,6 +42,32 @@ export function MetaSyncBootstrap() {
         if (!status.needsReconnect && !alreadySynced) {
           try {
             await api.post('/meta/sync-assets', undefined, accessToken);
+            try {
+              const accounts = await api.get<{ id: string; isSelected?: boolean }[]>(
+                '/meta/accounts',
+                accessToken,
+              );
+              const ordered = [
+                ...accounts.filter((a) => a.isSelected),
+                ...accounts.filter((a) => !a.isSelected),
+              ];
+              const seen = new Set<string>();
+              for (const account of ordered) {
+                if (seen.has(account.id)) continue;
+                seen.add(account.id);
+                try {
+                  await api.post(
+                    `/meta/accounts/${account.id}/sync-campaigns`,
+                    undefined,
+                    accessToken,
+                  );
+                } catch {
+                  /* best-effort per account */
+                }
+              }
+            } catch {
+              /* campaign sync is best-effort */
+            }
           } catch {
             /* token may be stale — status already reflects needsReconnect */
           }
@@ -58,6 +84,7 @@ export function MetaSyncBootstrap() {
         qc.invalidateQueries({ queryKey: queryKeys.metaAccounts() }),
         qc.invalidateQueries({ queryKey: queryKeys.metaStatus() }),
         qc.invalidateQueries({ queryKey: ['meta-facebook-accounts'] }),
+        qc.invalidateQueries({ queryKey: ['campaigns'] }),
       ]);
     };
 

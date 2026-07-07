@@ -2,7 +2,7 @@
 # Creates production .env for VPS deployment (run locally before deploy)
 set -euo pipefail
 
-SERVER_IP="${1:-13.140.163.173}"
+SERVER_IP="${1:?Usage: setup-server-env.sh <SERVER_IP>}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BASE_URL="http://${SERVER_IP}"
 
