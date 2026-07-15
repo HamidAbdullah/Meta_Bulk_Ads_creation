@@ -2,17 +2,20 @@ import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job, Queue } from 'bullmq';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
-import { QUEUE_NAMES } from '@bulk-ads/shared';
+import { QUEUE_NAMES, parseMetaApiError } from '@bulk-ads/shared';
+import { metaQueueConfig } from '../../../config/meta-queue.config';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { MetaApiService } from '../../meta/meta-api.service';
 import { MetaService } from '../../meta/meta.service';
+import { JobCompletionService } from '../job-completion.service';
+import { JobLogService } from '../../jobs/job-log.service';
 
 interface CreativePayload {
   jobId: string;
   creativeGroupId: string;
 }
 
-@Processor(QUEUE_NAMES.CREATIVE, { concurrency: 5 })
+@Processor(QUEUE_NAMES.CREATIVE, { concurrency: metaQueueConfig.creativeConcurrency })
 export class CreativeProcessor extends WorkerHost {
   private readonly logger = new Logger(CreativeProcessor.name);
 
@@ -21,12 +24,16 @@ export class CreativeProcessor extends WorkerHost {
     private metaApi: MetaApiService,
     private metaService: MetaService,
     @InjectQueue(QUEUE_NAMES.AD_CREATION) private adQueue: Queue,
+    private jobCompletion: JobCompletionService,
+    private jobLog: JobLogService,
   ) {
     super();
   }
 
   async process(job: Job<CreativePayload>) {
     const { jobId, creativeGroupId } = job.data;
+    const startedAt = Date.now();
+
     const uploadJob = await this.prisma.uploadJob.findUnique({
       where: { id: jobId },
       include: {
@@ -47,23 +54,25 @@ export class CreativeProcessor extends WorkerHost {
     }
 
     const accessToken = await this.metaService.getAccessToken(uploadJob.metaAccountId);
-    const pageId = await this.metaService.getPageId(uploadJob.organizationId ?? undefined);
-    const instagramUserId = await this.metaService.resolveInstagramUserId(
+    const creativeParams = await this.metaService.buildUploadCreativeParams(
       accessToken,
       uploadJob.organizationId ?? undefined,
+      {
+        name: `${uploadJob.name} - Creative ${group.index}`,
+        link: uploadJob.destinationUrl,
+        message: uploadJob.primaryText,
+        headline: uploadJob.headline,
+        description: uploadJob.description,
+        callToAction: uploadJob.cta,
+        imageHashes: { square: hashes.square, story: hashes.story, landscape: hashes.landscape },
+      },
     );
 
-    const result = await this.metaApi.createAdCreative(accessToken, uploadJob.metaAccount.metaAccountId, {
-      name: `${uploadJob.name} - Creative ${group.index}`,
-      pageId,
-      instagramUserId,
-      link: uploadJob.destinationUrl,
-      message: uploadJob.primaryText,
-      headline: uploadJob.headline,
-      description: uploadJob.description,
-      callToAction: uploadJob.cta,
-      imageHashes: { square: hashes.square, story: hashes.story, landscape: hashes.landscape },
-    });
+    const result = await this.metaApi.createAdCreative(
+      accessToken,
+      uploadJob.metaAccount.metaAccountId,
+      creativeParams,
+    );
 
     await this.prisma.metaCreative.upsert({
       where: { creativeGroupId },
@@ -76,24 +85,25 @@ export class CreativeProcessor extends WorkerHost {
       },
     });
 
+    await this.jobLog.log(jobId, `Meta creative created for ${group.index}`, {
+      category: 'creative_creation',
+      metadata: { creativeGroupId, metaCreativeId: result.id, durationMs: Date.now() - startedAt },
+    });
+
     await this.adQueue.add('create-ad', { jobId, creativeGroupId });
   }
 
   async onFailed(job: Job<CreativePayload>, error: Error) {
-    this.logger.error({ creativeGroupId: job.data.creativeGroupId, error: error.message });
-    await this.prisma.metaAd.upsert({
-      where: { creativeGroupId: job.data.creativeGroupId },
-      update: { status: 'FAILED', errorMessage: error.message, errorCategory: 'CREATIVE_CREATION' },
-      create: {
-        creativeGroupId: job.data.creativeGroupId,
-        status: 'FAILED',
-        errorMessage: error.message,
-        errorCategory: 'CREATIVE_CREATION',
-      },
-    });
-    await this.prisma.uploadJob.update({
-      where: { id: job.data.jobId },
-      data: { failedAds: { increment: 1 } },
-    });
+    const friendly = parseMetaApiError(error);
+    const message = friendly.fix
+      ? `${friendly.title}: ${friendly.message} — ${friendly.fix}`
+      : error.message;
+    this.logger.error({ creativeGroupId: job.data.creativeGroupId, error: message });
+    await this.jobCompletion.recordFailure(
+      job.data.jobId,
+      job.data.creativeGroupId,
+      'CREATIVE_CREATION',
+      new Error(message),
+    );
   }
 }

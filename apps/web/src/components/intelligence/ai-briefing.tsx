@@ -39,7 +39,7 @@ const IMPACT_STYLES: Record<
 };
 
 const BriefingCard = memo(function BriefingCard({ item }: { item: AiInsightItem }) {
-  const style = IMPACT_STYLES[item.impact];
+  const style = IMPACT_STYLES[item.impact] ?? IMPACT_STYLES.info;
   const Icon = style.icon;
   return (
     <motion.div

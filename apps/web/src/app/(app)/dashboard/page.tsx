@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useState, memo } from 'react';
+import { memo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   Plug,
@@ -17,7 +17,14 @@ import { useAccountFilter } from '@/hooks/use-account-filter';
 import { useBriefingQuery } from '@/hooks/use-intelligence-queries';
 import { queryKeys, withMetaAccountParam } from '@/lib/query-keys';
 import { useGrowthHubQuery } from '@/hooks/use-intelligence-queries';
-import { formatCompact, formatSpend, type DatePreset } from '@/lib/intelligence-types';
+import { useDateFilter } from '@/hooks/use-date-filter';
+import {
+  formatCompact,
+  formatSpend,
+  DATE_PRESETS,
+  toDateFilterQuery,
+  type DateFilterValue,
+} from '@/lib/intelligence-types';
 import { AiDailyBriefing } from '@/components/intelligence/ai-briefing';
 import { DatePresetPicker } from '@/components/intelligence/date-preset-picker';
 import { MetricTile, MetricGridSkeleton } from '@/components/intelligence/metric-grid';
@@ -28,16 +35,6 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Skeleton } from '@/components/ui/skeleton';
 import { api } from '@/lib/api';
 import { useAuthStore } from '@/stores/auth-store';
-
-type DashboardData = {
-  metaConnected: boolean;
-  totalCampaigns: number;
-  totalAdsCreated: number;
-  activeJobs: number;
-  uploadSuccessRate: number;
-  charts: { dailyUploads: { date: string; created: number }[] };
-  recentActivity: { id: string; name: string; status: string; createdAt: string }[];
-};
 
 const QuickLinks = memo(function QuickLinks() {
   return (
@@ -59,15 +56,37 @@ const QuickLinks = memo(function QuickLinks() {
   );
 });
 
+type DashboardData = {
+  metaConnected: boolean;
+  totalCampaigns: number;
+  totalAdsCreated: number;
+  activeJobs: number;
+  uploadSuccessRate: number;
+  charts: {
+    dailyUploads: { date: string; created: number }[];
+    datePreset?: string;
+  };
+  recentActivity: { id: string; name: string; status: string; createdAt: string }[];
+};
+
+function dateFilterKey(filter: DateFilterValue): string {
+  return filter.mode === 'custom' ? `custom:${filter.since}:${filter.until}` : filter.preset;
+}
+
 export default function DashboardPage() {
   const token = useAuthStore((s) => s.accessToken);
   const { filterAccountId, filterLabel } = useAccountFilter();
-  const [datePreset, setDatePreset] = useState<DatePreset>('last_7d');
+  const { datePreset, dateFilter, setDatePreset, setDateFilter } = useDateFilter();
+
+  const dateKey = dateFilterKey(dateFilter);
 
   const { data: dashboard, isLoading: dashLoading } = useQuery({
-    queryKey: queryKeys.dashboard(filterAccountId),
+    queryKey: queryKeys.dashboard(filterAccountId, dateKey),
     queryFn: () =>
-      api.get<DashboardData>(withMetaAccountParam('/metrics/dashboard', filterAccountId), token),
+      api.get<DashboardData>(
+        withMetaAccountParam('/metrics/dashboard', filterAccountId, toDateFilterQuery(dateFilter)),
+        token,
+      ),
     enabled: Boolean(token),
     staleTime: 120_000,
   });
@@ -76,12 +95,12 @@ export default function DashboardPage() {
     data: briefing,
     isLoading: briefingLoading,
     isFetching,
-  } = useBriefingQuery(token, filterAccountId, datePreset);
+  } = useBriefingQuery(token, filterAccountId, dateFilter);
 
   const { data: growth } = useGrowthHubQuery(
     token,
     filterAccountId,
-    datePreset,
+    dateFilter,
     dashboard?.metaConnected,
   );
 
@@ -96,7 +115,12 @@ export default function DashboardPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <DatePresetPicker value={datePreset} onChange={setDatePreset} />
+          <DatePresetPicker
+            preset={datePreset}
+            onPresetChange={setDatePreset}
+            filter={dateFilter}
+            onFilterChange={setDateFilter}
+          />
           <Button asChild className="bg-[#1877F2] hover:bg-[#166fe0]" size="sm">
             <Link href="/upload-job">
               <Zap className="h-4 w-4 mr-1.5" />
@@ -148,7 +172,7 @@ export default function DashboardPage() {
             icon={Eye}
           />
           <MetricTile label="Clicks" value={formatCompact(growth.metrics.clicks)} icon={MousePointerClick} />
-          <MetricTile label="CTR" value={`${growth.metrics.ctr.toFixed(2)}%`} icon={Megaphone} />
+          <MetricTile label="CTR" value={`${(growth.metrics.ctr ?? 0).toFixed(2)}%`} icon={Megaphone} />
         </div>
       ) : dashLoading ? (
         <MetricGridSkeleton count={4} />
@@ -170,7 +194,11 @@ export default function DashboardPage() {
         <Card className="lg:col-span-2 border-border/60 shadow-sm">
           <CardHeader>
             <CardTitle className="text-base sm:text-lg">Upload activity</CardTitle>
-            <CardDescription>Last 30 days</CardDescription>
+            <CardDescription>
+              {dateFilter.mode === 'custom'
+                ? `${dateFilter.since} → ${dateFilter.until}`
+                : DATE_PRESETS.find((p) => p.apiPreset === dateFilter.preset)?.label ?? 'Selected range'}
+            </CardDescription>
           </CardHeader>
           <CardContent className="h-56 sm:h-72">
             {dashLoading ? (

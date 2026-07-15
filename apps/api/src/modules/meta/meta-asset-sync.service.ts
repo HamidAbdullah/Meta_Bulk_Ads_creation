@@ -23,6 +23,13 @@ export interface MetaAssetSyncResult {
   userMessage?: { code: string; title: string; message: string; fix?: string };
 }
 
+export interface SyncAllAssetsOptions {
+  /** Profile + ad accounts only — keeps login responses fast. */
+  adAccountsOnly?: boolean;
+  /** Pages, Instagram, and Business Managers (run after login in background). */
+  supplementaryOnly?: boolean;
+}
+
 @Injectable()
 export class MetaAssetSyncService implements OnModuleInit {
   private readonly logger = new Logger(MetaAssetSyncService.name);
@@ -85,68 +92,107 @@ export class MetaAssetSyncService implements OnModuleInit {
     tokenExpiresAt: Date,
     facebookUserId: string,
     profileHint?: { name?: string; email?: string; pictureUrl?: string },
+    options?: SyncAllAssetsOptions,
   ): Promise<MetaAssetSyncResult> {
+    const adAccountsOnly = options?.adAccountsOnly === true;
+    const supplementaryOnly = options?.supplementaryOnly === true;
     const encrypted = this.encryption.encrypt(accessToken);
     const credentials = await this.metaAppCredentials.resolveForUser(userId);
     const warnings: string[] = [];
 
     this.logger.log(
-      { organizationId, userId, facebookUserId, facebookAccountId },
-      '[SyncAllAssets] Starting full Meta asset sync',
-    );
-
-    try {
-      const profile = await this.metaApi.getUserProfile(accessToken, credentials);
-      await this.prisma.facebookAccount.update({
-        where: { id: facebookAccountId },
-        data: {
-          name: profile.name ?? profileHint?.name,
-          email: profile.email ?? profileHint?.email,
-          pictureUrl: profile.picture?.data?.url ?? profileHint?.pictureUrl,
-          accessTokenEncrypted: encrypted,
-          tokenExpiresAt,
-          tokenStatus: FacebookTokenStatus.ACTIVE,
-          lastSyncedAt: new Date(),
-        },
-      });
-    } catch (err) {
-      warnings.push((err as Error).message);
-      await this.prisma.facebookAccount.update({
-        where: { id: facebookAccountId },
-        data: {
-          name: profileHint?.name,
-          email: profileHint?.email,
-          pictureUrl: profileHint?.pictureUrl,
-          accessTokenEncrypted: encrypted,
-          tokenExpiresAt,
-          tokenStatus: FacebookTokenStatus.ACTIVE,
-          lastSyncedAt: new Date(),
-        },
-      });
-    }
-
-    let adAccounts: Awaited<ReturnType<MetaApiService['getAdAccounts']>> = [];
-    let pages: Awaited<ReturnType<MetaApiService['getFacebookPages']>> = [];
-    let businesses: Awaited<ReturnType<MetaApiService['getBusinesses']>> = [];
-
-    // Fetch ad accounts independently — never let pages/business errors block this
-    try {
-      adAccounts = await this.syncAdAccountsFromApi(
+      {
         organizationId,
         userId,
-        facebookAccountId,
-        accessToken,
-        tokenExpiresAt,
         facebookUserId,
-        credentials,
-      );
-    } catch (err) {
-      const raw = (err as Error).message;
-      warnings.push(`Ad accounts sync failed: ${raw}`);
-      this.logger.warn({ organizationId, facebookUserId, err: raw }, '[SyncAllAssets] Ad account sync failed');
-      const friendly = metaAuthMessageFromGraph(raw);
-      if (friendly) warnings.push(friendly.fix ? `${friendly.message} ${friendly.fix}` : friendly.message);
+        facebookAccountId,
+        adAccountsOnly,
+        supplementaryOnly,
+      },
+      '[SyncAllAssets] Starting Meta asset sync',
+    );
+
+    let adAccounts: Awaited<ReturnType<MetaApiService['getAdAccounts']>> = [];
+
+    if (!supplementaryOnly) {
+      try {
+        const profile = await this.metaApi.getUserProfile(accessToken, credentials);
+        await this.prisma.facebookAccount.update({
+          where: { id: facebookAccountId },
+          data: {
+            name: profile.name ?? profileHint?.name,
+            email: profile.email ?? profileHint?.email,
+            pictureUrl: profile.picture?.data?.url ?? profileHint?.pictureUrl,
+            accessTokenEncrypted: encrypted,
+            tokenExpiresAt,
+            tokenStatus: FacebookTokenStatus.ACTIVE,
+            lastSyncedAt: new Date(),
+          },
+        });
+      } catch (err) {
+        warnings.push((err as Error).message);
+        await this.prisma.facebookAccount.update({
+          where: { id: facebookAccountId },
+          data: {
+            name: profileHint?.name,
+            email: profileHint?.email,
+            pictureUrl: profileHint?.pictureUrl,
+            accessTokenEncrypted: encrypted,
+            tokenExpiresAt,
+            tokenStatus: FacebookTokenStatus.ACTIVE,
+            lastSyncedAt: new Date(),
+          },
+        });
+      }
+
+      // Fetch ad accounts independently — never let pages/business errors block this
+      try {
+        adAccounts = await this.syncAdAccountsFromApi(
+          organizationId,
+          userId,
+          facebookAccountId,
+          accessToken,
+          tokenExpiresAt,
+          facebookUserId,
+          credentials,
+        );
+      } catch (err) {
+        const raw = (err as Error).message;
+        warnings.push(`Ad accounts sync failed: ${raw}`);
+        this.logger.warn({ organizationId, facebookUserId, err: raw }, '[SyncAllAssets] Ad account sync failed');
+        const friendly = metaAuthMessageFromGraph(raw);
+        if (friendly) warnings.push(friendly.fix ? `${friendly.message} ${friendly.fix}` : friendly.message);
+      }
+
+      const org = await this.prisma.organization.findUnique({
+        where: { id: organizationId },
+        select: { selectedMetaAccountId: true },
+      });
+      if (!org?.selectedMetaAccountId && adAccounts.length > 0) {
+        const firstMetaAdAccountId = adAccounts[0].id.replace(/^act_/, '');
+        const metaAccount = await this.prisma.metaAccount.findFirst({
+          where: { organizationId, metaAccountId: firstMetaAdAccountId },
+        });
+        if (metaAccount) {
+          await this.selectAdAccount(organizationId, metaAccount.id);
+        }
+      }
+
+      if (adAccountsOnly) {
+        return this.buildSyncResult({
+          organizationId,
+          facebookUserId,
+          adAccounts,
+          pages: [],
+          businesses: [],
+          instagramCount: 0,
+          warnings,
+        });
+      }
     }
+
+    let pages: Awaited<ReturnType<MetaApiService['getFacebookPages']>> = [];
+    let businesses: Awaited<ReturnType<MetaApiService['getBusinesses']>> = [];
 
     // Fetch pages independently — requires pages_show_list scope
     try {
@@ -234,20 +280,6 @@ export class MetaAssetSyncService implements OnModuleInit {
       }
     }
 
-    const org = await this.prisma.organization.findUnique({
-      where: { id: organizationId },
-      select: { selectedMetaAccountId: true },
-    });
-    if (!org?.selectedMetaAccountId && adAccounts.length > 0) {
-      const firstMetaAdAccountId = adAccounts[0].id.replace(/^act_/, '');
-      const metaAccount = await this.prisma.metaAccount.findFirst({
-        where: { organizationId, metaAccountId: firstMetaAdAccountId },
-      });
-      if (metaAccount) {
-        await this.selectAdAccount(organizationId, metaAccount.id);
-      }
-    }
-
     for (const biz of businesses) {
       await this.prisma.metaBusiness.upsert({
         where: {
@@ -281,6 +313,39 @@ export class MetaAssetSyncService implements OnModuleInit {
       }
     }
 
+    return this.buildSyncResult({
+      organizationId,
+      facebookUserId,
+      adAccounts,
+      pages,
+      businesses,
+      instagramCount,
+      warnings,
+      warnIfNoAdAccounts: !options?.supplementaryOnly,
+    });
+  }
+
+  private buildSyncResult(params: {
+    organizationId: string;
+    facebookUserId: string;
+    adAccounts: Awaited<ReturnType<MetaApiService['getAdAccounts']>>;
+    pages: Awaited<ReturnType<MetaApiService['getFacebookPages']>>;
+    businesses: Awaited<ReturnType<MetaApiService['getBusinesses']>>;
+    instagramCount: number;
+    warnings: string[];
+    warnIfNoAdAccounts?: boolean;
+  }): MetaAssetSyncResult {
+    const {
+      organizationId,
+      facebookUserId,
+      adAccounts,
+      pages,
+      businesses,
+      instagramCount,
+      warnings,
+      warnIfNoAdAccounts = true,
+    } = params;
+
     const result: MetaAssetSyncResult = {
       adAccountCount: adAccounts.length,
       pageCount: pages.length,
@@ -303,7 +368,7 @@ export class MetaAssetSyncService implements OnModuleInit {
       '[SyncAllAssets] Sync complete',
     );
 
-    if (adAccounts.length === 0) {
+    if (warnIfNoAdAccounts && adAccounts.length === 0) {
       const credsHint = warnings.some(
         (w) => w.includes('appsecret_proof') || w.includes('META_APP_SECRET'),
       );
@@ -353,6 +418,19 @@ export class MetaAssetSyncService implements OnModuleInit {
     return account;
   }
 
+  /** Clears org-wide page/Instagram selection when the active ad account changes. */
+  async clearAssetSelections(facebookAccountId: string) {
+    await this.prisma.facebookPage.updateMany({
+      where: { facebookAccountId },
+      data: { isSelected: false },
+    });
+    await this.prisma.instagramAccount.updateMany({
+      where: { facebookAccountId },
+      data: { isSelected: false },
+    });
+    this.logger.log({ facebookAccountId }, '[Assets] Cleared page and Instagram selections');
+  }
+
   async selectPage(organizationId: string, pageDbId: string) {
     const page = await this.prisma.facebookPage.findFirst({
       where: { id: pageDbId, facebookAccount: { organizationId } },
@@ -368,6 +446,27 @@ export class MetaAssetSyncService implements OnModuleInit {
       data: { isSelected: true },
     });
     return page;
+  }
+
+  async selectInstagram(organizationId: string, instagramDbId: string) {
+    const ig = await this.prisma.instagramAccount.findFirst({
+      where: { id: instagramDbId, facebookAccount: { organizationId } },
+    });
+    if (!ig) throw new Error('Instagram account not found');
+
+    await this.prisma.instagramAccount.updateMany({
+      where: { facebookAccountId: ig.facebookAccountId },
+      data: { isSelected: false },
+    });
+    await this.prisma.instagramAccount.update({
+      where: { id: instagramDbId },
+      data: { isSelected: true },
+    });
+    this.logger.log(
+      { organizationId, instagramDbId, instagramId: ig.instagramId, username: ig.username },
+      '[Assets] Instagram account selected',
+    );
+    return ig;
   }
 
   /**

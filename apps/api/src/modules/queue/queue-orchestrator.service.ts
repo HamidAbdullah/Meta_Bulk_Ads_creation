@@ -1,4 +1,4 @@
-import { Injectable, Optional } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { BullQueueOrchestratorService } from './bull-queue-orchestrator.service';
 import { SyncQueueOrchestratorService } from './sync-queue-orchestrator.service';
 import { isSyncQueue } from '../../config/local.config';
@@ -7,7 +7,9 @@ import { isSyncQueue } from '../../config/local.config';
 export class QueueOrchestratorService {
   constructor(
     private sync: SyncQueueOrchestratorService,
-    @Optional() private bull: BullQueueOrchestratorService | null,
+    @Optional()
+    @Inject(BullQueueOrchestratorService)
+    private bull: BullQueueOrchestratorService | null,
   ) {}
 
   private get impl() {

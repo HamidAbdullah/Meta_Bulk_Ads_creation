@@ -3,8 +3,8 @@ export const siteConfig = {
   tagline: 'Bulk Meta Ads Creation Platform',
   description:
     'Connect your Meta account, upload creatives in bulk, and launch hundreds of Meta ads in minutes instead of hours. Built for agencies, media buyers, and performance marketers.',
-  url: process.env.NEXT_PUBLIC_SITE_URL ?? 'http://localhost:3001',
-  appUrl: process.env.NEXT_PUBLIC_APP_URL ?? 'http://localhost:3000',
+  url: process.env.NEXT_PUBLIC_SITE_URL?.trim() || 'http://localhost:3001',
+  appUrl: process.env.NEXT_PUBLIC_APP_URL?.trim() || 'http://localhost:3000',
   ogImage: '/opengraph-image',
   links: {
     twitter: 'https://twitter.com/metaadstudio',

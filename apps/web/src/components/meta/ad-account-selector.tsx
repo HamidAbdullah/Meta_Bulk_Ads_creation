@@ -5,6 +5,8 @@ import { Check, Building2, ShieldAlert } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useAuthStore } from '@/stores/auth-store';
 import { useMetaStore } from '@/stores/meta-store';
+import { isMetaAccountDbId } from '@/lib/meta-account-id';
+import { queryKeys } from '@/lib/query-keys';
 import { isFirebaseConfigured } from '@/lib/firebase/config';
 import { signInWithFacebookPopup } from '@/lib/firebase/facebook-auth';
 import { authenticateWithBackend } from '@/lib/auth/facebook-session';
@@ -74,12 +76,21 @@ export function AdAccountSelector({
   });
 
   const selectMutation = useMutation({
-    mutationFn: (metaAccountDbId: string) =>
-      api.post('/meta/select-account', { metaAccountId: metaAccountDbId }, token),
+    mutationFn: (metaAccountDbId: string) => {
+      if (!isMetaAccountDbId(metaAccountDbId)) {
+        return Promise.reject(
+          new Error(`Invalid account id "${metaAccountDbId}" — expected database UUID`),
+        );
+      }
+      return api.post('/meta/select-account', { metaAccountId: metaAccountDbId }, token);
+    },
     onSuccess: (_res, metaAccountDbId) => {
       setSelected(metaAccountDbId);
-      qc.invalidateQueries({ queryKey: ['meta-accounts'] });
-      qc.invalidateQueries({ queryKey: ['meta-status'] });
+      qc.invalidateQueries({ queryKey: queryKeys.metaAccounts() });
+      qc.invalidateQueries({ queryKey: queryKeys.metaStatus() });
+      qc.invalidateQueries({ queryKey: ['meta-pages'] });
+      qc.invalidateQueries({ queryKey: ['meta-instagram'] });
+      qc.invalidateQueries({ queryKey: ['meta-validate-launch-assets'] });
       onSelected?.();
     },
   });

@@ -5,7 +5,8 @@ import Link from 'next/link';
 import { Trophy, AlertTriangle, TrendingUp, Palette } from 'lucide-react';
 import { useAccountFilter } from '@/hooks/use-account-filter';
 import { useCreativeIntelQuery } from '@/hooks/use-intelligence-queries';
-import { formatCompact, formatSpend, type DatePreset } from '@/lib/intelligence-types';
+import { useDateFilter } from '@/hooks/use-date-filter';
+import { formatCompact, formatSpend } from '@/lib/intelligence-types';
 import { DatePresetPicker } from '@/components/intelligence/date-preset-picker';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -61,10 +62,10 @@ const LeaderboardCard = memo(function LeaderboardCard({
 export default function CreativeIntelligencePage() {
   const token = useAuthStore((s) => s.accessToken);
   const { filterAccountId, filterLabel } = useAccountFilter();
-  const [datePreset, setDatePreset] = useState<DatePreset>('last_7d');
+  const { datePreset, dateFilter, setDatePreset, setDateFilter } = useDateFilter();
   const [rankBy, setRankBy] = useState<'spend' | 'ctr'>('spend');
 
-  const { data, isLoading, isFetching } = useCreativeIntelQuery(token, filterAccountId, datePreset);
+  const { data, isLoading, isFetching } = useCreativeIntelQuery(token, filterAccountId, dateFilter);
 
   const ranked =
     data?.available && rankBy === 'ctr'
@@ -86,7 +87,12 @@ export default function CreativeIntelligencePage() {
             {isFetching && !isLoading ? ' · Updating…' : ''}
           </p>
         </div>
-        <DatePresetPicker value={datePreset} onChange={setDatePreset} />
+        <DatePresetPicker
+          preset={datePreset}
+          onPresetChange={setDatePreset}
+          filter={dateFilter}
+          onFilterChange={setDateFilter}
+        />
       </div>
 
       {data && !data.available && (

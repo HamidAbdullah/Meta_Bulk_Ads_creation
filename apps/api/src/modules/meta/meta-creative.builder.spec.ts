@@ -30,9 +30,28 @@ describe('meta-creative.builder', () => {
     expect(payload.asset_feed_spec.images[1]?.adlabels[0]?.name).toBe(PLACEMENT_IMAGE_LABELS.STORY);
     expect(payload.asset_feed_spec.images[2]?.adlabels[0]?.name).toBe(PLACEMENT_IMAGE_LABELS.LANDSCAPE);
 
+    const feedRule = payload.asset_feed_spec.asset_customization_rules[0]?.customization_spec;
+    expect(feedRule?.publisher_platforms).toContain('instagram');
+
     const counts = countCarouselArtifacts(payload);
     expect(counts.childAttachmentsCount).toBe(0);
     expect(counts.interactiveComponentsSpecCount).toBe(0);
+  });
+
+  it('builds facebook-only payload without instagram_user_id or instagram placements', () => {
+    const payload = buildPlacementCreativePayload({
+      ...baseInput,
+      placementMode: 'facebook_only',
+    });
+
+    expect(payload.object_story_spec).toEqual({ page_id: '123456' });
+    expect(payload.object_story_spec).not.toHaveProperty('instagram_user_id');
+
+    for (const rule of payload.asset_feed_spec.asset_customization_rules) {
+      expect(rule.customization_spec.publisher_platforms).toEqual(['facebook']);
+      expect(rule.customization_spec).not.toHaveProperty('instagram_positions');
+      expect(rule.customization_spec).not.toHaveProperty('messenger_positions');
+    }
   });
 
   it('validates clean placement payload', () => {

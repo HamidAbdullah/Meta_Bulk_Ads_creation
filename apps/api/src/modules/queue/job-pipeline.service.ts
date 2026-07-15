@@ -5,6 +5,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import { MetaApiService } from '../meta/meta-api.service';
 import { MetaService } from '../meta/meta.service';
+import { MetaImageCacheService } from '../meta/meta-image-cache.service';
 import { JobProgressGateway } from '../websocket/job-progress.gateway';
 import { toJobProgress } from '../jobs/job-progress.util';
 import { parseMetaApiError } from '@bulk-ads/shared';
@@ -18,6 +19,7 @@ export class JobPipelineService {
     private storage: StorageService,
     private metaApi: MetaApiService,
     private metaService: MetaService,
+    private imageCache: MetaImageCacheService,
     private config: ConfigService,
     private progressGateway: JobProgressGateway,
   ) {}
@@ -44,6 +46,8 @@ export class JobPipelineService {
     if (!group) return;
 
     const accessToken = await this.metaService.getAccessToken(uploadJob.metaAccountId);
+    const orgId = uploadJob.organizationId;
+    const metaAccountId = uploadJob.metaAccount.metaAccountId;
 
     for (const asset of group.assets) {
       await this.prisma.asset.update({ where: { id: asset.id }, data: { uploadStatus: 'UPLOADING' } });
@@ -51,15 +55,22 @@ export class JobPipelineService {
         uploadJob.storagePath!,
         asset.localPath ?? `${asset.type}/${asset.filename}`,
       );
-      const result = await this.metaApi.uploadImage(
-        accessToken,
-        uploadJob.metaAccount.metaAccountId,
-        buffer,
-        asset.filename,
-      );
+
+      let hash: string | null = orgId
+        ? await this.imageCache.lookup(orgId, metaAccountId, buffer)
+        : null;
+
+      if (!hash) {
+        const result = await this.metaApi.uploadImage(accessToken, metaAccountId, buffer, asset.filename);
+        hash = result.hash;
+        if (orgId) {
+          await this.imageCache.store(orgId, metaAccountId, buffer, hash, asset.filename);
+        }
+      }
+
       await this.prisma.asset.update({
         where: { id: asset.id },
-        data: { uploadStatus: 'UPLOADED', metaImageHash: result.hash },
+        data: { uploadStatus: 'UPLOADED', metaImageHash: hash },
       });
     }
   }
@@ -85,23 +96,25 @@ export class JobPipelineService {
     }
 
     const accessToken = await this.metaService.getAccessToken(uploadJob.metaAccountId);
-    const pageId = await this.metaService.getPageId(uploadJob.organizationId ?? undefined);
-    const instagramUserId = await this.metaService.resolveInstagramUserId(
+    const creativeParams = await this.metaService.buildUploadCreativeParams(
       accessToken,
       uploadJob.organizationId ?? undefined,
+      {
+        name: `${uploadJob.name} - Creative ${group.index}`,
+        link: uploadJob.destinationUrl,
+        message: uploadJob.primaryText,
+        headline: uploadJob.headline,
+        description: uploadJob.description,
+        callToAction: uploadJob.cta,
+        imageHashes: { square: hashes.square, story: hashes.story, landscape: hashes.landscape },
+      },
     );
 
-    const result = await this.metaApi.createAdCreative(accessToken, uploadJob.metaAccount.metaAccountId, {
-      name: `${uploadJob.name} - Creative ${group.index}`,
-      pageId,
-      instagramUserId,
-      link: uploadJob.destinationUrl,
-      message: uploadJob.primaryText,
-      headline: uploadJob.headline,
-      description: uploadJob.description,
-      callToAction: uploadJob.cta,
-      imageHashes: { square: hashes.square, story: hashes.story, landscape: hashes.landscape },
-    });
+    const result = await this.metaApi.createAdCreative(
+      accessToken,
+      uploadJob.metaAccount.metaAccountId,
+      creativeParams,
+    );
 
     await this.prisma.metaCreative.upsert({
       where: { creativeGroupId },

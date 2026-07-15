@@ -35,9 +35,12 @@ function env(key: string): string {
 }
 
 const apiOrigin = process.env.API_PROXY_TARGET ?? 'http://localhost:4000';
+const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? '';
 
 const nextConfig: NextConfig = {
   output: 'standalone',
+  basePath: basePath || undefined,
+  assetPrefix: basePath || undefined,
   transpilePackages: ['@bulk-ads/shared'],
   allowedDevOrigins: ['*.ngrok-free.app', '*.ngrok.app', '*.ngrok.io'],
   env: {
@@ -50,6 +53,7 @@ const nextConfig: NextConfig = {
     NEXT_PUBLIC_API_URL: env('NEXT_PUBLIC_API_URL'),
     NEXT_PUBLIC_WS_URL: env('NEXT_PUBLIC_WS_URL'),
     NEXT_PUBLIC_FRONTEND_URL: env('NEXT_PUBLIC_FRONTEND_URL'),
+    NEXT_PUBLIC_BASE_PATH: env('NEXT_PUBLIC_BASE_PATH'),
     NEXT_PUBLIC_FACEBOOK_LOGIN_CONFIG_ID: env('NEXT_PUBLIC_FACEBOOK_LOGIN_CONFIG_ID'),
     NEXT_PUBLIC_FIREBASE_AUTH_REDIRECT_URI: env('NEXT_PUBLIC_FIREBASE_AUTH_REDIRECT_URI'),
     NEXT_PUBLIC_META_APP_ID: env('META_APP_ID'),
@@ -60,9 +64,24 @@ const nextConfig: NextConfig = {
         source: '/api/v1/:path*',
         destination: `${apiOrigin}/api/v1/:path*`,
       },
+      // Exact path — socket.io polls /socket.io?EIO=… (no extra segment)
+      {
+        source: '/socket.io',
+        destination: `${apiOrigin}/socket.io/`,
+      },
+      {
+        source: '/socket.io/',
+        destination: `${apiOrigin}/socket.io/`,
+      },
+      {
+        source: '/socket.io/:path*',
+        destination: `${apiOrigin}/socket.io/:path*`,
+      },
     ];
   },
   experimental: {
+    // Facebook login syncs Meta assets via /api/v1 rewrite; default 30s proxy timeout causes 500s.
+    proxyTimeout: 120_000,
     serverActions: {
       bodySizeLimit: '500mb',
     },

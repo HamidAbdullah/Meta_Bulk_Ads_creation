@@ -4,6 +4,7 @@ import { MetricsService } from './metrics.service';
 import { CurrentUser, AuthUser } from '../../common/decorators/current-user.decorator';
 import { RequirePermissions } from '../../common/decorators/permissions.decorator';
 import { PERMISSIONS } from '@bulk-ads/shared';
+import type { MetaInsightsDatePreset, MetaInsightsTimeRange } from '../meta/meta-api.service';
 
 @ApiTags('Metrics')
 @ApiBearerAuth()
@@ -17,22 +18,39 @@ export class MetricsController {
   dashboard(
     @CurrentUser() user: AuthUser,
     @Query('metaAccountId') metaAccountId?: string,
+    @Query('datePreset') datePreset?: MetaInsightsDatePreset,
+    @Query('since') since?: string,
+    @Query('until') until?: string,
   ) {
-    return this.metricsService.getDashboard(user, metaAccountId);
+    const timeRange: MetaInsightsTimeRange | undefined =
+      since && until ? { since, until } : undefined;
+    return this.metricsService.getDashboard(
+      user,
+      metaAccountId,
+      datePreset ?? 'last_30d',
+      timeRange,
+    );
   }
 
   @Get('ad-insights')
   @RequirePermissions(PERMISSIONS.METRICS_READ)
-  @ApiOperation({
-    summary: 'Meta Ads Insights (impressions, clicks, spend, reach)',
-    description:
-      'Calls GET /act_{ad-account-id}/insights via Marketing API. Requires ads_read or ads_management on the user token.',
-  })
+  @ApiOperation({ summary: 'Meta Ads Insights' })
   adInsights(
     @CurrentUser() user: AuthUser,
     @Query('metaAccountId') metaAccountId?: string,
-    @Query('datePreset') datePreset?: 'last_7d' | 'last_14d' | 'last_30d',
+    @Query('datePreset') datePreset?: MetaInsightsDatePreset,
+    @Query('since') since?: string,
+    @Query('until') until?: string,
   ) {
-    return this.metricsService.getAdInsights(user, metaAccountId, datePreset ?? 'last_7d');
+    const timeRange: MetaInsightsTimeRange | undefined =
+      since && until ? { since, until } : undefined;
+    return this.metricsService.getAdInsights(user, metaAccountId, datePreset ?? 'last_7d', timeRange);
+  }
+
+  @Get('uploads')
+  @RequirePermissions(PERMISSIONS.METRICS_READ)
+  @ApiOperation({ summary: 'Upload pipeline metrics' })
+  uploadMetrics(@CurrentUser() user: AuthUser, @Query('metaAccountId') metaAccountId?: string) {
+    return this.metricsService.getUploadMetrics(user, metaAccountId);
   }
 }

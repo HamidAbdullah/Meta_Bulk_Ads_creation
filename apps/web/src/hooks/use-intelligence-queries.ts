@@ -8,18 +8,28 @@ import type {
   GrowthHubResponse,
   AudienceResponse,
   CreativeIntelligenceResponse,
-  DatePreset,
+  DateFilterValue,
 } from '@/lib/intelligence-types';
+import { toDateFilterQuery } from '@/lib/intelligence-types';
 
 const STALE_BRIEFING = 5 * 60_000;
 const STALE_INTELLIGENCE = 3 * 60_000;
 
-export function useBriefingQuery(token: string | null, accountId: string | null, datePreset: DatePreset) {
+function dateFilterKey(filter: DateFilterValue): string {
+  return filter.mode === 'custom' ? `custom:${filter.since}:${filter.until}` : filter.preset;
+}
+
+export function useBriefingQuery(
+  token: string | null,
+  accountId: string | null,
+  dateFilter: DateFilterValue,
+) {
+  const key = dateFilterKey(dateFilter);
   return useQuery({
-    queryKey: queryKeys.briefing(accountId, datePreset),
+    queryKey: queryKeys.briefing(accountId, key),
     queryFn: () =>
       api.get<BriefingResponse>(
-        withMetaAccountParam('/intelligence/briefing', accountId, { datePreset }),
+        withMetaAccountParam('/intelligence/briefing', accountId, toDateFilterQuery(dateFilter)),
         token,
       ),
     enabled: Boolean(token),
@@ -31,14 +41,15 @@ export function useBriefingQuery(token: string | null, accountId: string | null,
 export function useGrowthHubQuery(
   token: string | null,
   accountId: string | null,
-  datePreset: DatePreset,
+  dateFilter: DateFilterValue,
   enabled = true,
 ) {
+  const key = dateFilterKey(dateFilter);
   return useQuery({
-    queryKey: queryKeys.growthHub(accountId, datePreset),
+    queryKey: queryKeys.growthHub(accountId, key),
     queryFn: () =>
       api.get<GrowthHubResponse>(
-        withMetaAccountParam('/intelligence/growth', accountId, { datePreset }),
+        withMetaAccountParam('/intelligence/growth', accountId, toDateFilterQuery(dateFilter)),
         token,
       ),
     enabled: Boolean(token) && enabled,
@@ -47,12 +58,17 @@ export function useGrowthHubQuery(
   });
 }
 
-export function useAudienceQuery(token: string | null, accountId: string | null, datePreset: DatePreset) {
+export function useAudienceQuery(
+  token: string | null,
+  accountId: string | null,
+  dateFilter: DateFilterValue,
+) {
+  const key = dateFilterKey(dateFilter);
   return useQuery({
-    queryKey: queryKeys.audienceIntel(accountId, datePreset),
+    queryKey: queryKeys.audienceIntel(accountId, key),
     queryFn: () =>
       api.get<AudienceResponse>(
-        withMetaAccountParam('/intelligence/audience', accountId, { datePreset }),
+        withMetaAccountParam('/intelligence/audience', accountId, toDateFilterQuery(dateFilter)),
         token,
       ),
     enabled: Boolean(token),
@@ -64,13 +80,14 @@ export function useAudienceQuery(token: string | null, accountId: string | null,
 export function useCreativeIntelQuery(
   token: string | null,
   accountId: string | null,
-  datePreset: DatePreset,
+  dateFilter: DateFilterValue,
 ) {
+  const key = dateFilterKey(dateFilter);
   return useQuery({
-    queryKey: queryKeys.creativeIntel(accountId, datePreset),
+    queryKey: queryKeys.creativeIntel(accountId, key),
     queryFn: () =>
       api.get<CreativeIntelligenceResponse>(
-        withMetaAccountParam('/intelligence/creatives', accountId, { datePreset }),
+        withMetaAccountParam('/intelligence/creatives', accountId, toDateFilterQuery(dateFilter)),
         token,
       ),
     enabled: Boolean(token),

@@ -10,4 +10,9 @@ export class SelectAccountDto {
   @IsOptional()
   @IsUUID()
   pageId?: string;
+
+  @ApiPropertyOptional({ description: 'Instagram account database id' })
+  @IsOptional()
+  @IsUUID()
+  instagramId?: string;
 }

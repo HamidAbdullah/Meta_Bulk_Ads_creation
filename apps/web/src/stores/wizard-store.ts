@@ -1,6 +1,9 @@
 import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
+import { isMetaAccountDbId } from '@/lib/meta-account-id';
+import type { WizardMediaType } from './wizard-store.types';
 
-export type WizardMediaType = 'IMAGE' | 'VIDEO';
+export type { WizardMediaType };
 
 export interface WizardState {
   step: number;
@@ -42,12 +45,27 @@ const initial = {
   validationReport: null,
 };
 
-export const useWizardStore = create<WizardState>((set) => ({
-  ...initial,
-  setField: (key, value) => set({ [key]: value }),
-  nextStep: () => set((s) => ({ step: Math.min(s.step + 1, WIZARD_MAX_STEP) })),
-  prevStep: () => set((s) => ({ step: Math.max(s.step - 1, 1) })),
-  reset: () => set(initial),
-}));
+export const useWizardStore = create<WizardState>()(
+  persist(
+    (set) => ({
+      ...initial,
+      setField: (key, value) => set({ [key]: value }),
+      nextStep: () => set((s) => ({ step: Math.min(s.step + 1, WIZARD_MAX_STEP) })),
+      prevStep: () => set((s) => ({ step: Math.max(s.step - 1, 1) })),
+      reset: () => set(initial),
+    }),
+    {
+      name: 'bulk-ads-wizard',
+      merge: (persisted, current) => {
+        const saved = persisted as Partial<WizardState> | undefined;
+        const metaAccountId =
+          saved?.metaAccountId && isMetaAccountDbId(saved.metaAccountId)
+            ? saved.metaAccountId
+            : '';
+        return { ...current, ...saved, metaAccountId };
+      },
+    },
+  ),
+);
 
 export { WIZARD_MAX_STEP };

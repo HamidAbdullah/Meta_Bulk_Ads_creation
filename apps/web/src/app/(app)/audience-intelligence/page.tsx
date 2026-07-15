@@ -5,7 +5,8 @@ import Link from 'next/link';
 import { Users, Sparkles } from 'lucide-react';
 import { useAccountFilter } from '@/hooks/use-account-filter';
 import { useAudienceQuery } from '@/hooks/use-intelligence-queries';
-import { formatCompact, type DatePreset } from '@/lib/intelligence-types';
+import { useDateFilter } from '@/hooks/use-date-filter';
+import { formatCompact } from '@/lib/intelligence-types';
 import { DatePresetPicker } from '@/components/intelligence/date-preset-picker';
 import { AiDailyBriefing } from '@/components/intelligence/ai-briefing';
 import { LazyFunnelChart } from '@/components/charts/lazy-charts';
@@ -19,9 +20,9 @@ import { useAuthStore } from '@/stores/auth-store';
 export default function AudienceIntelligencePage() {
   const token = useAuthStore((s) => s.accessToken);
   const { filterAccountId, filterLabel } = useAccountFilter();
-  const [datePreset, setDatePreset] = useState<DatePreset>('last_7d');
+  const { datePreset, dateFilter, setDatePreset, setDateFilter } = useDateFilter();
 
-  const { data, isLoading, isFetching } = useAudienceQuery(token, filterAccountId, datePreset);
+  const { data, isLoading, isFetching } = useAudienceQuery(token, filterAccountId, dateFilter);
 
   return (
     <div className="space-y-6 sm:space-y-8">
@@ -33,7 +34,12 @@ export default function AudienceIntelligencePage() {
             {isFetching && !isLoading ? ' · Updating…' : ''}
           </p>
         </div>
-        <DatePresetPicker value={datePreset} onChange={setDatePreset} />
+        <DatePresetPicker
+          preset={datePreset}
+          onPresetChange={setDatePreset}
+          filter={dateFilter}
+          onFilterChange={setDateFilter}
+        />
       </div>
 
       {data && !data.available && (

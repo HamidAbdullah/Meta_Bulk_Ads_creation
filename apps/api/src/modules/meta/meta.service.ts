@@ -9,6 +9,10 @@ import { ConnectTokenDto } from './dto/connect-token.dto';
 import { TokenEncryptionService } from '../../common/services/token-encryption.service';
 import { isMockMeta, isSystemTokenModeAllowed } from '../../config/local.config';
 import { MetaAppCredentialsService } from './meta-app-credentials.service';
+import { getMetaCreativePlacementMode } from '../../config/meta-creative.config';
+import { requiresInstagramForPlacements } from '@bulk-ads/shared';
+import type { PlacementCreativeInput } from './meta-creative.builder';
+import { parseOptionalMetaAccountDbId } from './meta-account-id.util';
 
 @Injectable()
 export class MetaService {
@@ -389,28 +393,241 @@ export class MetaService {
     };
   }
 
-  async listPages(organizationId: string) {
-    const facebook = await this.getPrimaryFacebookAccount(organizationId);
-    if (!facebook) return [];
-    return this.prisma.facebookPage.findMany({
-      where: { facebookAccountId: facebook.id },
-      orderBy: { name: 'asc' },
-    });
+  async listPages(organizationId: string, userId: string, metaAccountDbId?: string) {
+    return this.listPagesForAdAccount(organizationId, userId, metaAccountDbId);
   }
 
-  async listInstagram(organizationId: string) {
-    const facebook = await this.getPrimaryFacebookAccount(organizationId);
-    if (!facebook) return [];
-    return this.prisma.instagramAccount.findMany({
-      where: { facebookAccountId: facebook.id },
-      orderBy: { username: 'asc' },
-    });
+  async listInstagram(organizationId: string, userId: string, metaAccountDbId?: string) {
+    return this.listInstagramForAdAccount(organizationId, userId, metaAccountDbId);
   }
 
-  async selectAccount(organizationId: string, metaAccountDbId: string, pageDbId?: string) {
+  /** Pages assigned to the ad account via GET act_{id}/promote_pages */
+  async listPagesForAdAccount(
+    organizationId: string,
+    userId: string,
+    metaAccountDbId?: string,
+  ) {
+    const dbId =
+      parseOptionalMetaAccountDbId(metaAccountDbId, this.logger, 'meta.listPages') ??
+      (await this.getSelectedMetaAccount(organizationId))?.id;
+    if (!dbId) {
+      this.logger.log('[Assets] No ad account selected — pages list empty');
+      return [];
+    }
+
+    const account = await this.getAccountForOrg(organizationId, dbId);
+    const accessToken = await this.getAccessToken(account.id);
+    const credentials = await this.metaAppCredentials.resolveForUser(userId);
+    const promotePages = await this.metaApi.listAdAccountPromotePages(
+      accessToken,
+      account.metaAccountId,
+      credentials,
+    );
+
+    const facebook = await this.getPrimaryFacebookAccount(organizationId);
+    if (!facebook) return [];
+
+    const promoteIds = new Set(promotePages.map((p) => p.id));
+    const staleSelected = await this.prisma.facebookPage.findMany({
+      where: { facebookAccountId: facebook.id, isSelected: true },
+    });
+    for (const row of staleSelected) {
+      if (!promoteIds.has(row.pageId)) {
+        await this.prisma.facebookPage.update({
+          where: { id: row.id },
+          data: { isSelected: false },
+        });
+      }
+    }
+
+    const result = [];
+    for (const page of promotePages) {
+      const saved = await this.prisma.facebookPage.upsert({
+        where: {
+          facebookAccountId_pageId: { facebookAccountId: facebook.id, pageId: page.id },
+        },
+        update: { name: page.name ?? undefined, syncedAt: new Date() },
+        create: {
+          facebookAccountId: facebook.id,
+          pageId: page.id,
+          name: page.name ?? null,
+          syncedAt: new Date(),
+        },
+      });
+      result.push({
+        id: saved.id,
+        pageId: saved.pageId,
+        name: saved.name,
+        isSelected: saved.isSelected,
+      });
+    }
+
+    this.logger.log(
+      {
+        tag: '[Assets]',
+        account: account.accountName ?? account.metaAccountId,
+        metaAccountDbId: dbId,
+        pagesLoaded: result.length,
+        pageNames: result.map((p) => p.name ?? p.pageId),
+      },
+      '[Assets] Loaded promote_pages for ad account',
+    );
+
+    return result.sort((a, b) => (a.name ?? a.pageId).localeCompare(b.name ?? b.pageId));
+  }
+
+  /** Instagram accounts assigned to the ad account via GET act_{id}/instagram_accounts */
+  async listInstagramForAdAccount(
+    organizationId: string,
+    userId: string,
+    metaAccountDbId?: string,
+  ) {
+    const dbId =
+      parseOptionalMetaAccountDbId(metaAccountDbId, this.logger, 'meta.listInstagram') ??
+      (await this.getSelectedMetaAccount(organizationId))?.id;
+    if (!dbId) {
+      this.logger.log('[Assets] No ad account selected — Instagram list empty');
+      return [];
+    }
+
+    const account = await this.getAccountForOrg(organizationId, dbId);
+    const accessToken = await this.getAccessToken(account.id);
+    const credentials = await this.metaAppCredentials.resolveForUser(userId);
+    const igAccounts = await this.metaApi.listAdAccountInstagramAccounts(
+      accessToken,
+      account.metaAccountId,
+      credentials,
+    );
+
+    const facebook = await this.getPrimaryFacebookAccount(organizationId);
+    if (!facebook) return [];
+
+    const assignedIds = new Set(igAccounts.map((ig) => ig.id));
+    const staleSelected = await this.prisma.instagramAccount.findMany({
+      where: { facebookAccountId: facebook.id, isSelected: true },
+    });
+    for (const row of staleSelected) {
+      if (!assignedIds.has(row.instagramId)) {
+        await this.prisma.instagramAccount.update({
+          where: { id: row.id },
+          data: { isSelected: false },
+        });
+      }
+    }
+
+    const promotePages = await this.metaApi.listAdAccountPromotePages(
+      accessToken,
+      account.metaAccountId,
+      credentials,
+    );
+    const defaultPageMetaId = promotePages[0]?.id ?? '';
+
+    const result = [];
+    for (const ig of igAccounts) {
+      const existing = await this.prisma.instagramAccount.findUnique({
+        where: {
+          facebookAccountId_instagramId: { facebookAccountId: facebook.id, instagramId: ig.id },
+        },
+      });
+      const saved = await this.prisma.instagramAccount.upsert({
+        where: {
+          facebookAccountId_instagramId: { facebookAccountId: facebook.id, instagramId: ig.id },
+        },
+        update: { username: ig.username ?? undefined, syncedAt: new Date() },
+        create: {
+          facebookAccountId: facebook.id,
+          facebookPageId: existing?.facebookPageId ?? defaultPageMetaId,
+          instagramId: ig.id,
+          username: ig.username ?? null,
+          syncedAt: new Date(),
+        },
+      });
+      result.push({
+        id: saved.id,
+        instagramId: saved.instagramId,
+        username: saved.username,
+        isSelected: saved.isSelected,
+      });
+    }
+
+    this.logger.log(
+      {
+        tag: '[Assets]',
+        account: account.accountName ?? account.metaAccountId,
+        metaAccountDbId: dbId,
+        instagramLoaded: result.length,
+        instagramUsernames: result.map((ig) => ig.username ?? ig.instagramId),
+      },
+      '[Assets] Loaded instagram_accounts for ad account',
+    );
+
+    return result.sort((a, b) =>
+      (a.username ?? a.instagramId).localeCompare(b.username ?? b.instagramId),
+    );
+  }
+
+  async selectAccount(
+    organizationId: string,
+    userId: string,
+    metaAccountDbId: string,
+    pageDbId?: string,
+    instagramDbId?: string,
+  ) {
+    const org = await this.prisma.organization.findUnique({ where: { id: organizationId } });
+    const accountChanged = org?.selectedMetaAccountId !== metaAccountDbId;
+
+    this.logger.log(
+      {
+        organizationId,
+        metaAccountDbId,
+        pageDbId: pageDbId ?? null,
+        instagramDbId: instagramDbId ?? null,
+        accountChanged,
+      },
+      'selectAccount: persisting org default ad account',
+    );
+
+    if (accountChanged) {
+      const facebook = await this.getPrimaryFacebookAccount(organizationId);
+      if (facebook) {
+        await this.assetSync.clearAssetSelections(facebook.id);
+      }
+    }
+
     const account = await this.assetSync.selectAdAccount(organizationId, metaAccountDbId);
-    if (pageDbId) await this.assetSync.selectPage(organizationId, pageDbId);
+
+    if (accountChanged && !pageDbId && !instagramDbId) {
+      await this.autoSelectAccountAssets(organizationId, userId, metaAccountDbId);
+    } else {
+      if (pageDbId) await this.assetSync.selectPage(organizationId, pageDbId);
+      if (instagramDbId) await this.assetSync.selectInstagram(organizationId, instagramDbId);
+    }
+
     return account;
+  }
+
+  private async autoSelectAccountAssets(
+    organizationId: string,
+    userId: string,
+    metaAccountDbId: string,
+  ) {
+    const pages = await this.listPagesForAdAccount(organizationId, userId, metaAccountDbId);
+    if (pages.length === 1) {
+      await this.assetSync.selectPage(organizationId, pages[0]!.id);
+    }
+    const instagram = await this.listInstagramForAdAccount(organizationId, userId, metaAccountDbId);
+    if (instagram.length === 1) {
+      await this.assetSync.selectInstagram(organizationId, instagram[0]!.id);
+    }
+    this.logger.log(
+      {
+        tag: '[Assets]',
+        metaAccountDbId,
+        autoPage: pages.length === 1 ? pages[0]?.name : null,
+        autoInstagram: instagram.length === 1 ? instagram[0]?.username : null,
+      },
+      '[Assets] Auto-selected assets for ad account',
+    );
   }
 
   async resyncAssets(organizationId: string, userId: string) {
@@ -640,6 +857,27 @@ export class MetaService {
       );
     }
     return ig.id;
+  }
+
+  /** Resolves page/Instagram IDs and placement mode for bulk-upload ad creatives. */
+  async buildUploadCreativeParams(
+    accessToken: string,
+    organizationId: string | undefined,
+    fields: Omit<PlacementCreativeInput, 'pageId' | 'instagramUserId' | 'placementMode'> & {
+      name: string;
+    },
+  ): Promise<PlacementCreativeInput & { name: string }> {
+    const placementMode = getMetaCreativePlacementMode(this.config);
+    const pageId = await this.getPageId(organizationId);
+    const params: PlacementCreativeInput & { name: string } = {
+      ...fields,
+      pageId,
+      placementMode,
+    };
+    if (requiresInstagramForPlacements(placementMode)) {
+      params.instagramUserId = await this.resolveInstagramUserId(accessToken, organizationId);
+    }
+    return params;
   }
 
   async getInstagramStatus(accessToken?: string, userId?: string) {

@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useAuthStore } from '@/stores/auth-store';
 import { useAccountFilter } from '@/hooks/use-account-filter';
+import { isMetaAccountDbId } from '@/lib/meta-account-id';
 import { queryKeys } from '@/lib/query-keys';
 import { cn } from '@/lib/utils';
 
@@ -27,6 +28,8 @@ export function MetaAccountSwitcher({ className }: { className?: string }) {
     selectFilter,
   } = useAccountFilter();
 
+  const selectableAccounts = accounts.filter((a) => isMetaAccountDbId(a.id));
+
   if (accountsLoading && !accounts.length) {
     return (
       <div className={cn('flex items-center gap-2 text-sm text-muted-foreground', className)}>
@@ -36,7 +39,7 @@ export function MetaAccountSwitcher({ className }: { className?: string }) {
     );
   }
 
-  if (!accounts.length) return null;
+  if (!selectableAccounts.length) return null;
 
   return (
     <div className={cn('flex items-center gap-2', className)}>
@@ -62,7 +65,7 @@ export function MetaAccountSwitcher({ className }: { className?: string }) {
             title={filterLabel}
           >
             <option value="all">All accounts</option>
-            {accounts.map((a) => (
+            {selectableAccounts.map((a) => (
               <option key={a.id} value={a.id}>
                 {a.accountName ?? `Account ${a.metaAccountId}`}
               </option>

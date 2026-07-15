@@ -3,6 +3,7 @@ import {
   NotFoundException,
   BadRequestException,
   ForbiddenException,
+  Logger,
 } from '@nestjs/common';
 import { JobStatus, MediaType, PublishStatus } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -10,11 +11,14 @@ import { CreateJobDto } from './dto/create-job.dto';
 import { QueueOrchestratorService } from '../queue/queue-orchestrator.service';
 import { JobProgressGateway } from '../websocket/job-progress.gateway';
 import { MetaObjectiveService } from '../meta/meta-objective.service';
+import { parseOptionalMetaAccountDbId } from '../meta/meta-account-id.util';
 import { toJobProgress } from './job-progress.util';
 import type { AuthUser } from '../../common/decorators/current-user.decorator';
 
 @Injectable()
 export class JobsService {
+  private readonly logger = new Logger(JobsService.name);
+
   constructor(
     private prisma: PrismaService,
     private queueOrchestrator: QueueOrchestratorService,
@@ -71,7 +75,8 @@ export class JobsService {
     const skip = (page - 1) * limit;
     const where: Record<string, unknown> = { organizationId: user.orgId };
     if (query.status) Object.assign(where, { status: query.status });
-    if (query.metaAccountId) Object.assign(where, { metaAccountId: query.metaAccountId });
+    const accountDbId = parseOptionalMetaAccountDbId(query.metaAccountId, this.logger, 'jobs.list');
+    if (accountDbId) Object.assign(where, { metaAccountId: accountDbId });
     if (query.search?.trim()) {
       Object.assign(where, {
         OR: [
@@ -165,6 +170,69 @@ export class JobsService {
       orderBy: { createdAt: 'desc' },
       take: 500,
     });
+  }
+
+  async listDrafts(user: AuthUser, metaAccountId?: string) {
+    const accountDbId = parseOptionalMetaAccountDbId(metaAccountId, this.logger, 'jobs.drafts');
+    const where: Record<string, unknown> = {
+      organizationId: user.orgId,
+      status: { in: [JobStatus.PENDING, JobStatus.FAILED, JobStatus.PARTIALLY_FAILED, JobStatus.VALIDATION_FAILED] },
+    };
+    if (accountDbId) where.metaAccountId = accountDbId;
+
+    return this.prisma.uploadJob.findMany({
+      where,
+      orderBy: { updatedAt: 'desc' },
+      take: 50,
+      select: {
+        id: true,
+        name: true,
+        status: true,
+        lastError: true,
+        draftCheckpoint: true,
+        wizardState: true,
+        totalCreatives: true,
+        storagePath: true,
+        validationReport: true,
+        updatedAt: true,
+        createdAt: true,
+      },
+    });
+  }
+
+  async resume(id: string, user: AuthUser) {
+    const job = await this.findOne(id, user);
+    if (!job.storagePath || !job.validationReport) {
+      throw new BadRequestException('Draft is missing uploads or validation. Re-run validation first.');
+    }
+    if (job.status === JobStatus.PROCESSING || job.status === JobStatus.QUEUED) {
+      throw new BadRequestException('Job is already processing');
+    }
+
+    const report = job.validationReport as { valid?: boolean };
+    if (!report.valid) {
+      throw new BadRequestException('Validation must pass before resume');
+    }
+
+    await this.prisma.uploadJob.update({
+      where: { id },
+      data: {
+        status: JobStatus.QUEUED,
+        createdAds: 0,
+        failedAds: 0,
+        lastError: null,
+        draftCheckpoint: {
+          ...(typeof job.draftCheckpoint === 'object' && job.draftCheckpoint !== null
+            ? (job.draftCheckpoint as Record<string, unknown>)
+            : {}),
+          step: 'resumed',
+          resumedAt: new Date().toISOString(),
+        },
+      },
+    });
+
+    await this.queueOrchestrator.startJob(id);
+    return this.findOne(id, user);
   }
 
   toProgress(job: Parameters<typeof toJobProgress>[0]) {
