@@ -7,8 +7,8 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { JobStatus, PublishStatus } from '@prisma/client';
-import type { ValidationReport } from '@bulk-ads/shared';
-import { parseMetaApiError } from '@bulk-ads/shared';
+import type { ValidationReport, ValidationStatus } from '@bulk-ads/shared';
+import { isValidationLaunchable, parseMetaApiError } from '@bulk-ads/shared';
 import type { AuthUser } from '../../common/decorators/current-user.decorator';
 import { PrismaService } from '../../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
@@ -21,10 +21,21 @@ import { LaunchJobDto } from './dto/launch-job.dto';
 
 const LAUNCHABLE_STATUSES: JobStatus[] = [
   JobStatus.PENDING,
+  JobStatus.VALID_WITH_WARNINGS,
   JobStatus.VALIDATION_FAILED,
   JobStatus.FAILED,
   JobStatus.PARTIALLY_FAILED,
 ];
+
+function jobStatusFromReport(report: ValidationReport): JobStatus {
+  if (!isValidationLaunchable(report) || report.status === 'INVALID') {
+    return JobStatus.VALIDATION_FAILED;
+  }
+  if (report.status === 'VALID_WITH_WARNINGS') {
+    return JobStatus.VALID_WITH_WARNINGS;
+  }
+  return JobStatus.PENDING;
+}
 
 @Injectable()
 export class UploadService {
@@ -67,33 +78,47 @@ export class UploadService {
       });
       const mergedReport = this.mergeObjectiveIntoReport(report, objectiveCheck);
       const storagePath = await this.storage.saveJobFolder(jobId, files);
+      const nextStatus = jobStatusFromReport(mergedReport);
+      const launchable = isValidationLaunchable(mergedReport);
 
       await this.prisma.uploadJob.update({
         where: { id: jobId },
         data: {
           validationReport: mergedReport as object,
           storagePath,
-          status: mergedReport.valid ? JobStatus.PENDING : JobStatus.VALIDATION_FAILED,
-          lastError: mergedReport.valid ? null : 'Validation failed',
+          status: nextStatus,
+          lastError: launchable ? null : 'Validation failed',
           draftCheckpoint: {
             step: 'validated',
             validatedAt: new Date().toISOString(),
+            validationStatus: mergedReport.status,
           },
         },
       });
 
-      if (mergedReport.valid) {
-        await this.persistCreativeGroups(jobId, user.orgId, storagePath, mergedReport);
+      if (launchable) {
+        await this.persistCreativeGroups(jobId, user.orgId, storagePath);
       }
 
-      await this.jobLog.log(jobId, mergedReport.valid ? 'Validation passed' : 'Validation failed', {
-        category: 'validation',
-        level: mergedReport.valid ? 'INFO' : 'WARN',
-        metadata: {
-          totalCreatives: mergedReport.totalCreatives,
-          validCount: mergedReport.validCount,
+      await this.jobLog.log(
+        jobId,
+        launchable
+          ? mergedReport.status === 'VALID_WITH_WARNINGS'
+            ? 'Validation passed with warnings'
+            : 'Validation passed'
+          : 'Validation failed',
+        {
+          category: 'validation',
+          level: launchable ? (mergedReport.warnings.length > 0 ? 'WARN' : 'INFO') : 'WARN',
+          metadata: {
+            status: mergedReport.status,
+            totalCreatives: mergedReport.totalCreatives,
+            validCount: mergedReport.validCount,
+            warningCount: mergedReport.warnings.length,
+            folderSummary: mergedReport.folderSummary,
+          },
         },
-      });
+      );
 
       return { jobId, report: mergedReport, storagePath };
     } catch (error) {
@@ -127,7 +152,7 @@ export class UploadService {
       throw new BadRequestException('Run validation before launch');
     }
     const report = job.validationReport as unknown as ValidationReport;
-    if (!report.valid) {
+    if (!isValidationLaunchable(report)) {
       throw new BadRequestException(
         report.objectiveMessage ?? 'Validation failed - cannot launch',
       );
@@ -272,9 +297,11 @@ export class UploadService {
       return { ...report, objectiveCompatible: true };
     }
 
+    const status: ValidationStatus = 'INVALID';
     return {
       ...report,
       valid: false,
+      status,
       objectiveCompatible: false,
       objectiveMessage: objectiveCheck.message,
       issues: [
@@ -288,12 +315,11 @@ export class UploadService {
     };
   }
 
-  private async persistCreativeGroups(
-    jobId: string,
-    organizationId: string,
-    storagePath: string,
-    report: { creatives: { index: string; valid: boolean }[] },
-  ) {
+  /**
+   * Persist creative groups with all three placement Asset rows resolved via fallbacks.
+   * Asset.type is the Meta placement slot; localPath points at the source file on disk.
+   */
+  private async persistCreativeGroups(jobId: string, organizationId: string, storagePath: string) {
     const groups = await this.validation.getGroupedCreativesFromStorage(storagePath);
 
     await this.prisma.creativeGroup.deleteMany({ where: { uploadJobId: jobId } });

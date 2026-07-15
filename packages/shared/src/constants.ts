@@ -27,6 +27,8 @@ export const JOB_STATUS = {
   PENDING: 'PENDING',
   VALIDATING: 'VALIDATING',
   VALIDATION_FAILED: 'VALIDATION_FAILED',
+  /** Validation passed with placement fallbacks or other soft warnings. */
+  VALID_WITH_WARNINGS: 'VALID_WITH_WARNINGS',
   QUEUED: 'QUEUED',
   PROCESSING: 'PROCESSING',
   COMPLETED: 'COMPLETED',

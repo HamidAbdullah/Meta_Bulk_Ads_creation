@@ -11,9 +11,11 @@ import { isMockMeta } from '../../config/local.config';
 import { MetaRateLimitManager } from './meta-rate-limit-manager.service';
 import { CTA_OPTIONS, formatCtaLabel } from '@bulk-ads/shared';
 import {
+  assertFacebookOnlyHasNoInstagramPublishers,
   buildPlacementCreativePayload,
-  validatePlacementCreativePayload,
   resolveCreativePlacementMode,
+  summarizePlacementPayload,
+  validatePlacementCreativePayload,
   type PlacementCreativeInput,
 } from './meta-creative.builder';
 import {
@@ -1071,56 +1073,65 @@ export class MetaApiService {
     adAccountId: string,
     params: PlacementCreativeInput & { name: string },
   ): Promise<MetaCreativeResult> {
-    if (isMockMeta()) {
-      const mockPayload = buildPlacementCreativePayload(params);
-      const validation = validatePlacementCreativePayload(
-        mockPayload.object_story_spec,
-        mockPayload.asset_feed_spec,
-      );
-      this.logger.log({
-        msg: 'Meta creative payload (mock)',
-        creativeName: params.name,
-        generatedMetaPayload: mockPayload,
-        objectStorySpec: mockPayload.object_story_spec,
-        assetFeedSpec: mockPayload.asset_feed_spec,
-        childAttachmentsCount: validation.childAttachmentsCount,
-        interactiveComponentsSpecCount: validation.interactiveComponentsSpecCount,
-      });
-      return { id: `mock_creative_${Date.now()}` };
+    const payload = buildPlacementCreativePayload(params);
+    const placementMode = resolveCreativePlacementMode(params);
+    const validation = validatePlacementCreativePayload(
+      payload.object_story_spec,
+      payload.asset_feed_spec,
+    );
+    const placementSummary = summarizePlacementPayload(payload);
+
+    if (placementMode === 'facebook_only') {
+      assertFacebookOnlyHasNoInstagramPublishers(payload);
     }
 
-    const accountId = adAccountId.startsWith('act_') ? adAccountId : `act_${adAccountId}`;
-    const { object_story_spec, asset_feed_spec } = buildPlacementCreativePayload(params);
-    const placementMode = resolveCreativePlacementMode(params);
-    const validation = validatePlacementCreativePayload(object_story_spec, asset_feed_spec);
-
-    const generatedMetaPayload = {
+    const requestBody: Record<string, string> = {
       name: params.name,
-      placementMode,
-      object_story_spec,
-      ...(asset_feed_spec ? { asset_feed_spec } : {}),
+      object_story_spec: JSON.stringify(payload.object_story_spec),
     };
+    if (payload.asset_feed_spec) {
+      requestBody.asset_feed_spec = JSON.stringify(payload.asset_feed_spec);
+    }
+    if (payload.use_page_actor_override) {
+      requestBody.use_page_actor_override = 'true';
+    }
 
     this.logger.log({
-      msg: 'Meta creative payload',
+      msg: 'Meta creative FINAL payload before API request',
       creativeName: params.name,
       placementMode,
-      generatedMetaPayload,
-      objectStorySpec: object_story_spec,
-      assetFeedSpec: asset_feed_spec,
+      squareHash: placementSummary.squareHash,
+      verticalHash: placementSummary.verticalHash,
+      horizontalHash: placementSummary.horizontalHash,
+      page_id: placementSummary.page_id,
+      instagram_user_id: placementSummary.instagram_user_id,
+      instagram_actor_id: placementSummary.instagram_actor_id,
+      use_page_actor_override: placementSummary.use_page_actor_override,
+      publisher_platforms: placementSummary.publisher_platforms,
+      facebook_positions: placementSummary.facebook_positions,
+      instagram_positions: placementSummary.instagram_positions,
+      messenger_positions: placementSummary.messenger_positions,
+      device_platforms: placementSummary.device_platforms,
+      hasInstagramInPublishers: placementSummary.hasInstagramInPublishers,
+      hasMessengerInPublishers: placementSummary.hasMessengerInPublishers,
+      object_story_spec: payload.object_story_spec,
+      asset_feed_spec: payload.asset_feed_spec,
+      requestBodyKeys: Object.keys(requestBody),
       childAttachmentsCount: validation.childAttachmentsCount,
       interactiveComponentsSpecCount: validation.interactiveComponentsSpecCount,
     });
 
-    const body: Record<string, string> = {
-      name: params.name,
-      object_story_spec: JSON.stringify(object_story_spec),
-    };
-    if (asset_feed_spec) {
-      body.asset_feed_spec = JSON.stringify(asset_feed_spec);
+    if (isMockMeta()) {
+      return { id: `mock_creative_${Date.now()}` };
     }
 
-    const data = await this.graphPost<{ id: string }>(accessToken, `${accountId}/adcreatives`, body, adAccountId);
+    const accountId = adAccountId.startsWith('act_') ? adAccountId : `act_${adAccountId}`;
+    const data = await this.graphPost<{ id: string }>(
+      accessToken,
+      `${accountId}/adcreatives`,
+      requestBody,
+      adAccountId,
+    );
     return { id: data.id };
   }
 

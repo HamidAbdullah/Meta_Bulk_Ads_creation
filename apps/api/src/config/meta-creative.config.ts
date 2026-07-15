@@ -17,7 +17,7 @@ export function logMetaCreativeConfig(config: ConfigService, logger?: Logger): M
   const placementMode = getMetaCreativePlacementMode(config);
   const requiresInstagram = requiresInstagramForPlacements(placementMode);
   log.log(
-    `[MetaCreativeConfig] placementMode=${placementMode} requiresInstagram=${requiresInstagram} env=${raw?.trim() || '(unset — default facebook_only)'}`,
+    `[MetaCreativeConfig] placementMode=${placementMode} requiresInstagram=${requiresInstagram} env=${raw?.trim() || '(unset — default facebook_only)'} (Asset Feed Spec always includes Square+Vertical+Horizontal)`,
   );
   return placementMode;
 }

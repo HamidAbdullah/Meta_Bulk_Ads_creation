@@ -9,6 +9,7 @@ import { MetaImageCacheService } from '../meta/meta-image-cache.service';
 import { JobProgressGateway } from '../websocket/job-progress.gateway';
 import { toJobProgress } from '../jobs/job-progress.util';
 import { parseMetaApiError } from '@bulk-ads/shared';
+import { describePlacementCreativeAssets } from '../meta/meta-creative.builder';
 
 @Injectable()
 export class JobPipelineService {
@@ -92,8 +93,27 @@ export class JobPipelineService {
       landscape: group.assets.find((a) => a.type === 'LANDSCAPE')?.metaImageHash,
     };
     if (!hashes.square || !hashes.story || !hashes.landscape) {
-      throw new Error('Missing image hashes');
+      throw new Error(
+        `Missing image hashes for creative ${group.index}: square=${!!hashes.square} vertical=${!!hashes.story} horizontal=${!!hashes.landscape}`,
+      );
     }
+
+    const imageHashes = {
+      square: hashes.square,
+      story: hashes.story,
+      landscape: hashes.landscape,
+    };
+
+    this.logger.log({
+      msg: `Creative #${group.index} placement assets`,
+      jobId,
+      creativeGroupId,
+      ...describePlacementCreativeAssets({
+        index: group.index,
+        assets: group.assets,
+        imageHashes,
+      }),
+    });
 
     const accessToken = await this.metaService.getAccessToken(uploadJob.metaAccountId, uploadJob.userId);
     const creativeParams = await this.metaService.buildUploadCreativeParams(
@@ -107,7 +127,7 @@ export class JobPipelineService {
         headline: uploadJob.headline,
         description: uploadJob.description,
         callToAction: uploadJob.cta,
-        imageHashes: { square: hashes.square, story: hashes.story, landscape: hashes.landscape },
+        imageHashes,
       },
     );
 

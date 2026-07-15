@@ -48,14 +48,20 @@ export function MetaLaunchAssetValidationCard({
   }
 
   const failedChecks = [
-    !validation.checks.adAccountCanAccessPage && 'Ad account cannot access the Facebook Page',
-    validation.requiresInstagram &&
+    validation.code !== 'INSTAGRAM_NOT_SELECTED' &&
+      validation.code !== 'PAGE_NOT_SELECTED' &&
+      !validation.checks.adAccountCanAccessPage &&
+      'Ad account cannot access the Facebook Page',
+    validation.code !== 'INSTAGRAM_NOT_SELECTED' &&
+      validation.requiresInstagram &&
       validation.checks.adAccountCanAccessInstagram === false &&
       'Ad account cannot access the Instagram account',
-    validation.requiresInstagram &&
+    validation.code !== 'INSTAGRAM_NOT_SELECTED' &&
+      validation.requiresInstagram &&
       validation.checks.pageLinkedToInstagram === false &&
       'Facebook Page is not linked to Instagram',
-    validation.checks.sameBusinessManager === false &&
+    validation.code !== 'INSTAGRAM_NOT_SELECTED' &&
+      validation.checks.sameBusinessManager === false &&
       'Assets are not in the same Business Manager',
   ].filter((label): label is string => Boolean(label));
 

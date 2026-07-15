@@ -20,7 +20,7 @@ export class ValidationService {
   async validateFromStorage(storagePath: string) {
     const { folderFiles, pathMap } = await this.scanFolder(storagePath);
     const unreadableAssets = await this.checkReadableFromStorage(storagePath, folderFiles, pathMap);
-    return buildValidationReport(folderFiles, unreadableAssets);
+    return buildValidationReport(folderFiles, unreadableAssets, pathMap);
   }
 
   async validateFromUpload(files: Express.Multer.File[], pathOverrides?: string[]) {
@@ -29,9 +29,9 @@ export class ValidationService {
       file.originalname = relativePaths[i]!;
     });
 
-    const { folderFiles } = collectFolderFilesFromPaths(relativePaths);
+    const { folderFiles, pathMap } = collectFolderFilesFromPaths(relativePaths);
     const unreadableAssets = await this.checkReadableFromUpload(files);
-    return buildValidationReport(folderFiles, unreadableAssets);
+    return buildValidationReport(folderFiles, unreadableAssets, pathMap);
   }
 
   /** Recursively find 1080X1080 / 1080x1080 / etc. under any parent folder (e.g. Casuals/) */

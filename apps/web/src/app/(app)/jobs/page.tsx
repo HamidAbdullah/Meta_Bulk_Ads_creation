@@ -31,8 +31,10 @@ interface JobItem {
 
 function statusVariant(status: string): 'success' | 'warning' | 'destructive' | 'secondary' {
   if (status === 'COMPLETED') return 'success';
-  if (status === 'PROCESSING' || status === 'QUEUED' || status === 'VALIDATING') return 'warning';
-  if (status === 'FAILED' || status === 'PARTIALLY_FAILED') return 'destructive';
+  if (status === 'PROCESSING' || status === 'QUEUED' || status === 'VALIDATING' || status === 'VALID_WITH_WARNINGS') {
+    return 'warning';
+  }
+  if (status === 'FAILED' || status === 'PARTIALLY_FAILED' || status === 'VALIDATION_FAILED') return 'destructive';
   return 'secondary';
 }
 

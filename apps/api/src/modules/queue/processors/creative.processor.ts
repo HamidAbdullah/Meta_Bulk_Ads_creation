@@ -7,6 +7,7 @@ import { metaQueueConfig } from '../../../config/meta-queue.config';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { MetaApiService } from '../../meta/meta-api.service';
 import { MetaService } from '../../meta/meta.service';
+import { describePlacementCreativeAssets } from '../../meta/meta-creative.builder';
 import { JobCompletionService } from '../job-completion.service';
 import { JobLogService } from '../../jobs/job-log.service';
 
@@ -50,8 +51,32 @@ export class CreativeProcessor extends WorkerHost {
       landscape: group.assets.find((a) => a.type === 'LANDSCAPE')?.metaImageHash,
     };
     if (!hashes.square || !hashes.story || !hashes.landscape) {
-      throw new Error('Missing image hashes');
+      throw new Error(
+        `Missing image hashes for creative ${group.index}: square=${!!hashes.square} vertical=${!!hashes.story} horizontal=${!!hashes.landscape}`,
+      );
     }
+
+    const imageHashes = {
+      square: hashes.square,
+      story: hashes.story,
+      landscape: hashes.landscape,
+    };
+
+    const assetDebug = describePlacementCreativeAssets({
+      index: group.index,
+      assets: group.assets,
+      imageHashes,
+    });
+    this.logger.log({
+      msg: `Creative #${group.index} placement assets`,
+      jobId,
+      creativeGroupId,
+      ...assetDebug,
+    });
+    await this.jobLog.log(jobId, `Creative ${group.index} placement assets resolved`, {
+      category: 'creative_creation',
+      metadata: assetDebug,
+    });
 
     const accessToken = await this.metaService.getAccessToken(uploadJob.metaAccountId, uploadJob.userId);
     const creativeParams = await this.metaService.buildUploadCreativeParams(
@@ -65,7 +90,7 @@ export class CreativeProcessor extends WorkerHost {
         headline: uploadJob.headline,
         description: uploadJob.description,
         callToAction: uploadJob.cta,
-        imageHashes: { square: hashes.square, story: hashes.story, landscape: hashes.landscape },
+        imageHashes,
       },
     );
 
@@ -88,7 +113,14 @@ export class CreativeProcessor extends WorkerHost {
 
     await this.jobLog.log(jobId, `Meta creative created for ${group.index}`, {
       category: 'creative_creation',
-      metadata: { creativeGroupId, metaCreativeId: result.id, durationMs: Date.now() - startedAt },
+      metadata: {
+        creativeGroupId,
+        metaCreativeId: result.id,
+        durationMs: Date.now() - startedAt,
+        squareHash: imageHashes.square,
+        verticalHash: imageHashes.story,
+        horizontalHash: imageHashes.landscape,
+      },
     });
 
     await this.adQueue.add('create-ad', { jobId, creativeGroupId });

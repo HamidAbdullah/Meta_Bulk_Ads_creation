@@ -17,8 +17,9 @@ import { CtaPicker } from '@/components/ads/cta-picker';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
 import type { ValidationReport } from '@bulk-ads/shared';
-import { REQUIRED_FOLDERS, isMessagingTargeting, validateWebsiteTrafficAdCompatibility } from '@bulk-ads/shared';
+import { isMessagingTargeting, validateWebsiteTrafficAdCompatibility } from '@bulk-ads/shared';
 import { MetaLaunchAssetValidationCard } from '@/components/meta/meta-launch-asset-validation-card';
+import { UploadValidationSummary } from '@/components/upload/upload-validation-summary';
 import type { MetaLaunchAssetValidation } from '@/lib/meta-launch-validation-types';
 import { ApiError } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
@@ -405,7 +406,8 @@ function UploadJobWizard() {
               >
                 <p className="font-medium">Image Ads</p>
                 <p className="text-sm text-muted-foreground mt-1">
-                  Upload 1080X1080, 1080X1920, and 1200X628 folders per creative index.
+                  Upload Square, Vertical, and/or Horizontal placement folders. Missing placements
+                  are filled automatically with smart fallbacks.
                 </p>
               </button>
               <button
@@ -696,17 +698,27 @@ function UploadJobWizard() {
           <CardHeader><CardTitle>Step 6: Upload Creative Folder</CardTitle></CardHeader>
           <CardContent className="space-y-4">
             <p className="text-sm text-muted-foreground">
-              Select your <strong>main folder</strong> (e.g. Casuals). Inside it, include three subfolders that
-              define placement type — any image size is accepted:
+              Select your <strong>main folder</strong> (e.g. Casuals). Include any combination of
+              placement subfolders — missing placements are filled with smart fallbacks and shown
+              as warnings:
             </p>
             <ul className="text-sm text-muted-foreground list-disc pl-5 space-y-1">
-              <li><code className="text-xs">1080X1080</code> — Square creative</li>
-              <li><code className="text-xs">1080X1920</code> — Story / Reel creative</li>
-              <li><code className="text-xs">1200X628</code> — Landscape creative</li>
+              <li><code className="text-xs">1080X1080</code> — Square (optional if another placement exists)</li>
+              <li><code className="text-xs">1080X1920</code> — Vertical / Story (optional)</li>
+              <li><code className="text-xs">1200X628</code> — Horizontal / Landscape (optional)</li>
             </ul>
+            <div className="rounded-lg border border-sky-300/80 bg-sky-50 px-3 py-2 text-sm text-sky-950 dark:border-sky-700/50 dark:bg-sky-950/40 dark:text-sky-100">
+              <p className="font-medium">Recommended</p>
+              <p className="mt-0.5">
+                Upload all three placement types for best Meta performance. Single-folder and
+                two-folder uploads are fully supported.
+              </p>
+            </div>
             <p className="text-sm text-muted-foreground">
-              Matching indexes across all three folders: <code className="text-xs">001.jpg</code>,{' '}
-              <code className="text-xs">002.jpg</code>… (case-insensitive folder names like 1080x1080 work).
+              Name images by index across folders: <code className="text-xs">001.jpg</code>,{' '}
+              <code className="text-xs">002.jpg</code>… Folder names are case-insensitive (e.g. 1080x1080).
+              Creatives are built from the full set of indexes found — never discarded when a
+              placement is missing.
             </p>
             <input
               type="file"
@@ -760,31 +772,16 @@ function UploadJobWizard() {
                 </p>
               </div>
             </div>
+
+            <UploadValidationSummary report={report} />
+
             <div className="rounded-lg border p-3 text-sm bg-muted/20 space-y-1">
-              <p>
-                <span className="text-muted-foreground">Creatives:</span>{' '}
-                <strong>{report.validCount}</strong> of {report.totalCreatives}
-              </p>
               <p>
                 <span className="text-muted-foreground">Publish:</span>{' '}
                 <strong>{w.publishStatus === 'PUBLISH' ? 'Live' : 'Draft'}</strong>
               </p>
             </div>
-            <p className={report.valid ? 'text-green-600 font-medium text-sm' : 'text-destructive font-medium text-sm'}>
-              {report.valid ? 'All creatives passed validation' : 'Fix validation issues before launching'}
-            </p>
-            {!report.valid && report.issues.length > 0 && (
-              <div className="text-sm space-y-1 border rounded-md p-3 bg-muted/30 max-h-48 overflow-auto">
-                {report.issues.slice(0, 10).map((issue, i) => (
-                  <p key={`${issue.code}-${issue.creativeIndex}-${i}`} className="text-destructive">
-                    {issue.message}
-                  </p>
-                ))}
-                {report.issues.length > 10 && (
-                  <p className="text-xs text-muted-foreground">…and {report.issues.length - 10} more</p>
-                )}
-              </div>
-            )}
+
             <MetaLaunchAssetValidationCard
               compact
               validation={launchAssetError ?? launchAssetValidation ?? null}
@@ -809,6 +806,7 @@ function UploadJobWizard() {
                 disabled={
                   launch.isPending ||
                   !report.valid ||
+                  report.status === 'INVALID' ||
                   launchAssetValidationLoading ||
                   !assetsReadyForLaunch
                 }

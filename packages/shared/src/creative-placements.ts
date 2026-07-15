@@ -1,4 +1,8 @@
-/** Controls which publisher platforms are included in bulk-upload creative payloads. */
+/** Controls which publisher platforms are included in bulk-upload creative payloads.
+ * Both modes always attach Square + Vertical + Horizontal via Asset Feed Spec.
+ * - facebook_only: Facebook (+ messenger / audience network) placements only
+ * - facebook_and_instagram: also includes Instagram feed / stories / reels (requires IG user)
+ */
 export type MetaCreativePlacementMode = 'facebook_only' | 'facebook_and_instagram';
 
 export function parseMetaCreativePlacementMode(

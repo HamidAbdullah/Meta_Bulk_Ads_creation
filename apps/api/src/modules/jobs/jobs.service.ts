@@ -179,7 +179,15 @@ export class JobsService {
     const where: Record<string, unknown> = {
       organizationId: user.orgId,
       userId: user.id,
-      status: { in: [JobStatus.PENDING, JobStatus.FAILED, JobStatus.PARTIALLY_FAILED, JobStatus.VALIDATION_FAILED] },
+      status: {
+        in: [
+          JobStatus.PENDING,
+          JobStatus.VALID_WITH_WARNINGS,
+          JobStatus.FAILED,
+          JobStatus.PARTIALLY_FAILED,
+          JobStatus.VALIDATION_FAILED,
+        ],
+      },
     };
     if (accountDbId) where.metaAccountId = accountDbId;
 
@@ -212,8 +220,8 @@ export class JobsService {
       throw new BadRequestException('Job is already processing');
     }
 
-    const report = job.validationReport as { valid?: boolean };
-    if (!report.valid) {
+    const report = job.validationReport as { valid?: boolean; status?: string };
+    if (!report.valid || report.status === 'INVALID') {
       throw new BadRequestException('Validation must pass before resume');
     }
 

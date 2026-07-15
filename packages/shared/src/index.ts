@@ -1,6 +1,7 @@
 export * from './constants';
 export * from './types';
 export * from './validation';
+export * from './placement-fallback';
 export * from './paths';
 export * from './objective-compatibility';
 export * from './campaign-constants';
