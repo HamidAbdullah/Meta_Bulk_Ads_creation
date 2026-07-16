@@ -9,7 +9,7 @@ import {
 import { getFirebaseAuth } from './config';
 import { parseFacebookAuthError } from './facebook-auth-errors';
 import { extractInvalidScopes } from './facebook-auth-errors.util';
-import { normalizeAuthError } from './auth-error.util';
+import { formatAuthErrorForLog, normalizeAuthError } from './auth-error.util';
 import {
   FIREBASE_FACEBOOK_OAUTH_SCOPES,
   getEffectiveOAuthScopes,
@@ -88,7 +88,14 @@ export class FacebookAuthError extends Error {
   }
 }
 
-export async function signInWithFacebookPopup(rerequest = true): Promise<FacebookSignInResult> {
+/**
+ * @param rerequest — force Facebook to re-show declined permissions
+ * @param options.clearExistingSession — sign out Firebase first (required when switching FB accounts)
+ */
+export async function signInWithFacebookPopup(
+  rerequest = true,
+  options?: { clearExistingSession?: boolean },
+): Promise<FacebookSignInResult> {
   const auth = getFirebaseAuth();
   const provider = buildFacebookProvider(rerequest);
 
@@ -106,6 +113,17 @@ export async function signInWithFacebookPopup(rerequest = true): Promise<Faceboo
 
   try {
     await setPersistence(auth, browserLocalPersistence);
+
+    // Switching accounts while already signed into Firebase often yields a blank / cancelled popup.
+    if (options?.clearExistingSession && auth.currentUser) {
+      if (isDev) {
+        console.info(`${LOG_PREFIX} Clearing existing Firebase session before login`, {
+          uid: auth.currentUser.uid,
+        });
+      }
+      await firebaseSignOut(auth);
+    }
+
     const result = await signInWithPopup(auth, provider);
     const credential = FacebookAuthProvider.credentialFromResult(result);
 
@@ -133,18 +151,23 @@ export async function signInWithFacebookPopup(rerequest = true): Promise<Faceboo
     logAuthSuccess(signInResult);
     return signInResult;
   } catch (error) {
+    // Already a typed app error (e.g. missing token) — don't wrap again.
+    if (error instanceof FacebookAuthError) throw error;
+
     const normalized = normalizeAuthError(error);
     const message = parseFacebookAuthError(error);
     const invalidScopes = extractInvalidScopes(normalized.message);
     if (isDev) {
-      console.error(`${LOG_PREFIX} Login failed`, {
-        code: normalized.code,
-        message: normalized.message,
-        userMessage: message,
-        effectiveScopes: getEffectiveOAuthScopes(provider),
-        invalidScopes,
-        hostname: typeof window !== 'undefined' ? window.location.hostname : undefined,
-      });
+      // Next.js overlays print Error / sparse objects as `{}` — stringify everything.
+      console.error(
+        `${LOG_PREFIX} Login failed ${formatAuthErrorForLog(error, normalized)}`,
+        {
+          userMessage: message,
+          effectiveScopes: getEffectiveOAuthScopes(provider),
+          invalidScopes,
+          hostname: typeof window !== 'undefined' ? window.location.hostname : undefined,
+        },
+      );
     }
     throw new FacebookAuthError(message, normalized.code, error);
   }

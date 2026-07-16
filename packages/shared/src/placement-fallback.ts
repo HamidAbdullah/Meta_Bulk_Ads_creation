@@ -114,8 +114,10 @@ export function buildFolderLevelPlacementMapping(
 export function recommendationForMissingFolders(
   missingFolders: CreativeFolderKey[],
   mapping: ReturnType<typeof buildFolderLevelPlacementMapping>,
+  mediaNoun: 'image' | 'video' = 'image',
 ): string[] {
   const recommendations: string[] = [];
+  const plural = `${mediaNoun}s`;
 
   if (missingFolders.length === 0) {
     recommendations.push('All three placement folders are present. Ads can optimize per placement.');
@@ -130,10 +132,10 @@ export function recommendationForMissingFolders(
     const entry = mapping.find((m) => m.placement === folder);
     const fallbackLabel = entry?.sourceLabel ?? 'available';
     recommendations.push(
-      `${PLACEMENT_LABELS[folder]} placements will use ${fallbackLabel} images (fallback). Meta CTR and optimization may be lower.`,
+      `${PLACEMENT_LABELS[folder]} placements will use ${fallbackLabel} ${plural} (fallback). Meta CTR and optimization may be lower.`,
     );
   }
 
-  recommendations.push('Ads will still run successfully with fallback images.');
+  recommendations.push(`Ads will still run successfully with fallback ${plural}.`);
   return recommendations;
 }

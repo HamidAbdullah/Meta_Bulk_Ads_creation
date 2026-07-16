@@ -11,9 +11,10 @@ import {
 } from '@nestjs/common';
 import { Request } from 'express';
 import { FilesInterceptor } from '@nestjs/platform-express';
-import { memoryStorage } from 'multer';
 import { ApiTags, ApiBearerAuth, ApiConsumes, ApiOperation } from '@nestjs/swagger';
+import { UPLOAD_LIMITS } from '@bulk-ads/shared';
 import { UploadService } from './upload.service';
+import { createCreativeUploadMulterOptions } from './multer-disk.config';
 import { LaunchJobDto } from './dto/launch-job.dto';
 import { SaveDraftCheckpointDto } from './dto/save-draft-checkpoint.dto';
 import { CurrentUser, AuthUser } from '../../common/decorators/current-user.decorator';
@@ -29,12 +30,13 @@ export class UploadController {
   @Post('jobs/:jobId/validate')
   @RequirePermissions(PERMISSIONS.JOBS_WRITE)
   @ApiConsumes('multipart/form-data')
-  @ApiOperation({ summary: 'Upload folder and validate creatives' })
+  @ApiOperation({
+    summary: 'Stream creative folder to disk and validate',
+    description:
+      'Files are streamed to disk (not held in RAM). Images up to 100 MB × 50k; videos up to 2 GB × 10k.',
+  })
   @UseInterceptors(
-    FilesInterceptor('files', 50000, {
-      storage: memoryStorage(),
-      limits: { fileSize: 50 * 1024 * 1024 },
-    }),
+    FilesInterceptor('files', UPLOAD_LIMITS.ABSOLUTE_MAX_FILES, createCreativeUploadMulterOptions()),
   )
   validate(
     @CurrentUser() user: AuthUser,

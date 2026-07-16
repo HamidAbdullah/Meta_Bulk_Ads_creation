@@ -1,6 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHash } from 'crypto';
+import { createReadStream, promises as fs } from 'fs';
+import * as https from 'https';
+import { URL } from 'url';
+// form-data is CJS — default import breaks at runtime ("default is not a constructor")
+import FormData = require('form-data');
 import {
   withExponentialRetry,
   isMetaRateLimitError,
@@ -49,6 +54,10 @@ export interface MetaAdSet {
 
 export interface MetaImageUploadResult {
   hash: string;
+}
+
+export interface MetaVideoUploadResult {
+  id: string;
 }
 
 export interface MetaCreativeResult {
@@ -166,6 +175,7 @@ export class MetaApiService {
   private readonly baseUrl: string;
   private readonly maxRetries: number;
   private readonly requestTimeoutMs: number;
+  private readonly videoUploadTimeoutMs: number;
 
   constructor(
     private config: ConfigService,
@@ -175,6 +185,10 @@ export class MetaApiService {
     this.baseUrl = `https://graph.facebook.com/${this.apiVersion}`;
     this.maxRetries = parseInt(config.get('META_MAX_RETRIES', '5'), 10);
     this.requestTimeoutMs = parseInt(config.get('META_REQUEST_TIMEOUT_MS', '15000'), 10);
+    this.videoUploadTimeoutMs = parseInt(
+      config.get('META_VIDEO_UPLOAD_TIMEOUT_MS', '1800000'),
+      10,
+    );
   }
 
   /**
@@ -1068,6 +1082,55 @@ export class MetaApiService {
     return { hash: hashes[0].hash };
   }
 
+  /**
+   * Stream a local video file to Meta Advideos (never base64 / RAM-buffer the whole file).
+   */
+  async uploadVideo(
+    accessToken: string,
+    adAccountId: string,
+    localFilePath: string,
+    filename: string,
+  ): Promise<MetaVideoUploadResult> {
+    if (isMockMeta()) {
+      const hash = createHash('md5').update(filename).digest('hex').slice(0, 12);
+      return { id: `mock_video_${hash}` };
+    }
+
+    const stats = await fs.stat(localFilePath);
+    if (!stats.size) {
+      throw new Error(`Empty video file for ${filename}`);
+    }
+
+    const accountId = adAccountId.startsWith('act_') ? adAccountId : `act_${adAccountId}`;
+
+    this.logger.log({
+      msg: 'Uploading video to Meta Advideos',
+      accountId,
+      filename,
+      bytes: stats.size,
+    });
+
+    // Rebuild FormData on each attempt — streams cannot be replayed after a retry.
+    const data = await this.graphPostMultipart<{ id: string }>(
+      `${accountId}/advideos`,
+      () => {
+        const form = new FormData();
+        form.append('access_token', accessToken);
+        form.append('name', filename);
+        form.append('source', createReadStream(localFilePath), {
+          filename,
+          contentType: mimeForVideo(filename),
+          knownLength: stats.size,
+        });
+        return form;
+      },
+      adAccountId,
+      this.videoUploadTimeoutMs,
+    );
+    if (!data.id) throw new Error(`Video upload failed for ${filename}: no id returned`);
+    return { id: data.id };
+  }
+
   async createAdCreative(
     accessToken: string,
     adAccountId: string,
@@ -1100,9 +1163,13 @@ export class MetaApiService {
       msg: 'Meta creative FINAL payload before API request',
       creativeName: params.name,
       placementMode,
+      ad_formats: placementSummary.ad_formats,
       squareHash: placementSummary.squareHash,
       verticalHash: placementSummary.verticalHash,
       horizontalHash: placementSummary.horizontalHash,
+      squareVideoId: placementSummary.squareVideoId,
+      verticalVideoId: placementSummary.verticalVideoId,
+      horizontalVideoId: placementSummary.horizontalVideoId,
       page_id: placementSummary.page_id,
       instagram_user_id: placementSummary.instagram_user_id,
       instagram_actor_id: placementSummary.instagram_actor_id,
@@ -1184,9 +1251,122 @@ export class MetaApiService {
     return this.request<T>(url, { method: 'POST', path, metaAccountId, isPost: true, postBody: params.toString() });
   }
 
+  private async graphPostMultipart<T>(
+    path: string,
+    buildForm: () => FormData,
+    metaAccountId?: string,
+    timeoutMs?: number,
+  ): Promise<T> {
+    const url = `${this.baseUrl}/${path}`;
+    const accountKey = this.rateLimitManager.resolveAccountKey(path, metaAccountId);
+    const limiter = this.rateLimitManager.forAccount(accountKey);
+    const timeout = timeoutMs ?? this.videoUploadTimeoutMs;
+
+    return limiter.schedule(
+      () =>
+        this.executeWithRetry<T>(
+          async () => {
+            const form = buildForm();
+            try {
+              const headers = form.getHeaders() as Record<string, string>;
+              const contentLength = await new Promise<number>((resolve, reject) => {
+                form.getLength((err, length) => (err ? reject(err) : resolve(length)));
+              });
+              headers['Content-Length'] = String(contentLength);
+
+              // Use https + form.pipe — Node fetch + form-data streams fails with
+              // opaque "Could not reach Meta Graph API" (duplex / BodyInit mismatch).
+              const res = await this.postMultipartViaHttps(url, form, headers, timeout);
+              return await this.parseGraphResponse<T>(res, path, accountKey);
+            } catch (err) {
+              if (err instanceof MetaGraphApiException) throw err;
+              this.logger.warn(
+                {
+                  path,
+                  err: String((err as Error)?.message ?? err).slice(0, 300),
+                  cause: String((err as { cause?: unknown })?.cause ?? '').slice(0, 300),
+                },
+                'Meta multipart upload transport failure',
+              );
+              throw new MetaTransportException(err, path);
+            }
+          },
+          path,
+          limiter,
+        ),
+      { path },
+    );
+  }
+
+  /**
+   * Stream multipart FormData to Graph via Node https (not fetch).
+   * Keeps video off the heap — pipes file stream straight to Meta.
+   */
+  private postMultipartViaHttps(
+    url: string,
+    form: FormData,
+    headers: Record<string, string>,
+    timeoutMs: number,
+  ): Promise<Response> {
+    return new Promise((resolve, reject) => {
+      const parsed = new URL(url);
+      const req = https.request(
+        {
+          protocol: parsed.protocol,
+          hostname: parsed.hostname,
+          port: parsed.port || 443,
+          path: `${parsed.pathname}${parsed.search}`,
+          method: 'POST',
+          headers,
+        },
+        (incoming) => {
+          const chunks: Buffer[] = [];
+          incoming.on('data', (chunk: Buffer) => chunks.push(chunk));
+          incoming.on('end', () => {
+            const body = Buffer.concat(chunks).toString('utf8');
+            const outHeaders = new Headers();
+            for (const [key, value] of Object.entries(incoming.headers)) {
+              if (value == null) continue;
+              if (Array.isArray(value)) {
+                for (const item of value) outHeaders.append(key, item);
+              } else {
+                outHeaders.set(key, value);
+              }
+            }
+            resolve(
+              new Response(body, {
+                status: incoming.statusCode ?? 500,
+                statusText: incoming.statusMessage ?? '',
+                headers: outHeaders,
+              }),
+            );
+          });
+          incoming.on('error', reject);
+        },
+      );
+
+      req.setTimeout(timeoutMs, () => {
+        req.destroy(Object.assign(new Error('Meta Graph API request timed out.'), { code: 'ETIMEDOUT' }));
+      });
+      req.on('error', reject);
+      form.on('error', (err) => {
+        req.destroy(err);
+        reject(err);
+      });
+      form.pipe(req);
+    });
+  }
+
   private async request<T>(
     url: string,
-    meta?: { method?: string; path?: string; metaAccountId?: string; isPost?: boolean; postBody?: string },
+    meta?: {
+      method?: string;
+      path?: string;
+      metaAccountId?: string;
+      isPost?: boolean;
+      postBody?: string;
+      timeoutMs?: number;
+    },
   ): Promise<T> {
     const path = meta?.path ?? this.extractPathFromUrl(url);
     const accountKey = this.rateLimitManager.resolveAccountKey(path, meta?.metaAccountId);
@@ -1197,7 +1377,10 @@ export class MetaApiService {
         this.executeWithRetry<T>(
           async () => {
             const controller = new AbortController();
-            const timeout = setTimeout(() => controller.abort(), this.requestTimeoutMs);
+            const timeout = setTimeout(
+              () => controller.abort(),
+              meta?.timeoutMs ?? this.requestTimeoutMs,
+            );
             try {
               const res = await fetch(url, {
                 method: meta?.method ?? 'GET',
@@ -1291,4 +1474,11 @@ export class MetaApiService {
       return url;
     }
   }
+}
+
+function mimeForVideo(filename: string): string {
+  const lower = filename.toLowerCase();
+  if (lower.endsWith('.mov')) return 'video/quicktime';
+  if (lower.endsWith('.webm')) return 'video/webm';
+  return 'video/mp4';
 }

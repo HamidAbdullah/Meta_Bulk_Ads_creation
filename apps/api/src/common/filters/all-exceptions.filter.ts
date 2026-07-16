@@ -5,9 +5,11 @@ import {
   HttpException,
   HttpStatus,
   Logger,
+  PayloadTooLargeException,
 } from '@nestjs/common';
 import { Request, Response } from 'express';
-import { parseMetaApiError } from '@bulk-ads/shared';
+import { MulterError } from 'multer';
+import { formatUploadLimitError, parseMetaApiError } from '@bulk-ads/shared';
 
 @Catch()
 export class AllExceptionsFilter implements ExceptionFilter {
@@ -23,7 +25,31 @@ export class AllExceptionsFilter implements ExceptionFilter {
     let code: string | undefined;
     let details: Record<string, unknown> | undefined;
 
-    if (exception instanceof HttpException) {
+    if (exception instanceof MulterError) {
+      code = exception.code;
+      if (exception.code === 'LIMIT_FILE_SIZE') {
+        status = HttpStatus.PAYLOAD_TOO_LARGE;
+        message = 'File exceeds maximum size (images 100 MB, videos 2 GB).';
+      } else if (exception.code === 'LIMIT_FILE_COUNT') {
+        status = HttpStatus.PAYLOAD_TOO_LARGE;
+        message = formatUploadLimitError('Too many files', { status: 413 });
+      } else if (exception.code === 'LIMIT_UNEXPECTED_FILE') {
+        status = HttpStatus.BAD_REQUEST;
+        message = formatUploadLimitError(exception.message);
+      } else {
+        status = HttpStatus.BAD_REQUEST;
+        message = formatUploadLimitError(exception.message);
+      }
+    } else if (
+      exception instanceof PayloadTooLargeException ||
+      (exception instanceof Error &&
+        (/payload too large|entity too large|request entity too large/i.test(exception.message) ||
+          (exception as NodeJS.ErrnoException).code === 'LIMIT_FILE_SIZE'))
+    ) {
+      status = HttpStatus.PAYLOAD_TOO_LARGE;
+      code = 'PAYLOAD_TOO_LARGE';
+      message = formatUploadLimitError(exception.message, { status: 413 });
+    } else if (exception instanceof HttpException) {
       status = exception.getStatus();
       const body = exception.getResponse();
       if (typeof body === 'string') {
@@ -36,6 +62,12 @@ export class AllExceptionsFilter implements ExceptionFilter {
         if (obj.details) details = obj.details as Record<string, unknown>;
       } else {
         message = exception.message;
+      }
+      if (status === HttpStatus.PAYLOAD_TOO_LARGE) {
+        message = formatUploadLimitError(message, { status: 413 });
+        code = code ?? 'PAYLOAD_TOO_LARGE';
+      } else {
+        message = formatUploadLimitError(message, { status }) || message;
       }
     } else if (exception instanceof Error) {
       const friendly = parseMetaApiError(exception);

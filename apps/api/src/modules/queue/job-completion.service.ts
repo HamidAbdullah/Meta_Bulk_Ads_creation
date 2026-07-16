@@ -3,7 +3,7 @@ import { JobStatus } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { JobProgressGateway } from '../websocket/job-progress.gateway';
 import { JobLogService } from '../jobs/job-log.service';
-import { toJobProgress } from '../jobs/job-progress.util';
+import { loadJobProgress } from '../jobs/job-progress.util';
 
 @Injectable()
 export class JobCompletionService {
@@ -89,6 +89,7 @@ export class JobCompletionService {
       totalCreatives: job.totalCreatives,
     });
 
-    this.progressGateway.emitProgress(jobId, toJobProgress({ ...job, status }));
+    const progress = await loadJobProgress(this.prisma, jobId);
+    if (progress) this.progressGateway.emitProgress(jobId, progress);
   }
 }

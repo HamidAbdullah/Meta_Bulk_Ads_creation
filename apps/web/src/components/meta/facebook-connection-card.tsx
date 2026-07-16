@@ -45,11 +45,16 @@ export function FacebookConnectionCard({ connection, compact }: FacebookConnecti
 
   const switchAccount = useMutation({
     mutationFn: async () => {
-      if (window.location.protocol !== 'https:' && window.location.hostname !== 'localhost') {
+      if (
+        window.location.protocol !== 'https:' &&
+        window.location.hostname !== 'localhost' &&
+        window.location.hostname !== '127.0.0.1'
+      ) {
         throw new FacebookAuthError('Facebook login requires HTTPS. Use your ngrok URL.');
       }
       if (!isFirebaseConfigured()) throw new Error('Firebase is not configured');
-      const fb = await signInWithFacebookPopup();
+      // Must clear Firebase session first — otherwise popup often closes with a blank `{}` error.
+      const fb = await signInWithFacebookPopup(true, { clearExistingSession: true });
       return authenticateWithBackend(fb, authToken);
     },
     onSuccess: (session) => {
@@ -72,7 +77,11 @@ export function FacebookConnectionCard({ connection, compact }: FacebookConnecti
       qc.invalidateQueries();
     },
     onError: (err) => {
-      toast.error(err instanceof Error ? err.message : 'Could not switch account');
+      const message =
+        err instanceof FacebookAuthError || err instanceof Error
+          ? err.message
+          : 'Could not switch account';
+      toast.error(message);
     },
   });
 

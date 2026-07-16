@@ -103,6 +103,9 @@ export interface AdContentInput {
   destinationUrl: string;
 }
 
+/** High-level pipeline phase for job detail progress UI */
+export type JobProgressPhase = 'UPLOADING_ASSETS' | 'CREATING_ADS' | 'DONE';
+
 export interface JobProgressEvent {
   jobId: string;
   status: JobStatus;
@@ -112,5 +115,16 @@ export interface JobProgressEvent {
   remainingAds: number;
   uploadSpeed?: number;
   etaSeconds?: number;
+  /** Overall 0–100 (assets + ads weighted when asset counts are present) */
   progressPercent: number;
+  phase?: JobProgressPhase;
+  totalAssets?: number;
+  uploadedAssets?: number;
+  failedAssets?: number;
+  uploadingAssets?: number;
+  pendingAssets?: number;
+  /** Meta image/video file upload progress 0–100 */
+  uploadProgressPercent?: number;
+  /** Ad creation progress 0–100 */
+  adProgressPercent?: number;
 }

@@ -3,6 +3,7 @@ import { Job } from 'bullmq';
 import { Logger } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
+import { MediaType } from '@prisma/client';
 import { QUEUE_NAMES, parseMetaApiError } from '@bulk-ads/shared';
 import { metaQueueConfig } from '../../../config/meta-queue.config';
 import { PrismaService } from '../../../prisma/prisma.service';
@@ -10,7 +11,7 @@ import { StorageService } from '../../storage/storage.service';
 import { MetaApiService } from '../../meta/meta-api.service';
 import { MetaService } from '../../meta/meta.service';
 import { MetaImageCacheService } from '../../meta/meta-image-cache.service';
-import { JobProgressGateway } from '../../websocket/job-progress.gateway';
+import { extractVideoThumbnail } from '../../meta/video-thumbnail.util';
 import { JobsService } from '../../jobs/jobs.service';
 import { JobCompletionService } from '../job-completion.service';
 import { JobLogService } from '../../jobs/job-log.service';
@@ -31,7 +32,6 @@ export class AssetUploadProcessor extends WorkerHost {
     private metaService: MetaService,
     private imageCache: MetaImageCacheService,
     @InjectQueue(QUEUE_NAMES.CREATIVE) private creativeQueue: Queue,
-    private progressGateway: JobProgressGateway,
     private jobsService: JobsService,
     private jobCompletion: JobCompletionService,
     private jobLog: JobLogService,
@@ -58,49 +58,154 @@ export class AssetUploadProcessor extends WorkerHost {
     const accessToken = await this.metaService.getAccessToken(uploadJob.metaAccountId, uploadJob.userId);
     const orgId = uploadJob.organizationId;
     const metaAccountId = uploadJob.metaAccount.metaAccountId;
+    const isVideo = uploadJob.mediaType === MediaType.VIDEO;
 
-    await Promise.all(
-      group.assets.map(async (asset) => {
-        await this.prisma.asset.update({
-          where: { id: asset.id },
-          data: { uploadStatus: 'UPLOADING' },
-        });
+    for (const asset of group.assets) {
+      await this.prisma.asset.update({
+        where: { id: asset.id },
+        data: { uploadStatus: 'UPLOADING' },
+      });
+      await this.jobLog.log(
+        jobId,
+        `Uploading ${isVideo ? 'video' : 'image'} ${asset.filename} (${asset.type}) for creative ${group.index}`,
+        {
+          category: 'asset_upload',
+          metadata: {
+            creativeGroupId,
+            assetId: asset.id,
+            type: asset.type,
+            filename: asset.filename,
+            mediaType: uploadJob.mediaType,
+            bytes: asset.fileSize,
+          },
+        },
+      );
+      await this.jobsService.emitProgress(jobId);
 
-        const buffer = await this.storage.readFile(
-          uploadJob.storagePath!,
-          asset.localPath ?? `${asset.type}/${asset.filename}`,
-        );
+      const relative = asset.localPath ?? `${asset.type}/${asset.filename}`;
 
-        let hash: string | null = null;
-        if (orgId) {
-          hash = await this.imageCache.lookup(orgId, metaAccountId, buffer);
-        }
+      try {
+        if (isVideo) {
+          const { filePath, cleanup } = await this.storage.materializeLocalFile(
+            uploadJob.storagePath!,
+            relative,
+          );
+          try {
+            const video = await this.metaApi.uploadVideo(
+              accessToken,
+              metaAccountId,
+              filePath,
+              asset.filename,
+            );
+            const thumbBuffer = await extractVideoThumbnail(filePath);
+            const thumbName = `${asset.filename.replace(/\.[^.]+$/, '')}_thumb.jpg`;
+            let thumbHash: string | null = null;
+            if (orgId) {
+              thumbHash = await this.imageCache.lookup(orgId, metaAccountId, thumbBuffer);
+            }
+            if (!thumbHash) {
+              const uploaded = await this.metaApi.uploadImage(
+                accessToken,
+                metaAccountId,
+                thumbBuffer,
+                thumbName,
+              );
+              thumbHash = uploaded.hash;
+              if (orgId) {
+                await this.imageCache.store(orgId, metaAccountId, thumbBuffer, thumbHash, thumbName);
+              }
+            }
 
-        if (!hash) {
-          const result = await this.metaApi.uploadImage(accessToken, metaAccountId, buffer, asset.filename);
-          hash = result.hash;
-          if (orgId) {
-            await this.imageCache.store(orgId, metaAccountId, buffer, hash, asset.filename);
+            await this.prisma.asset.update({
+              where: { id: asset.id },
+              data: {
+                uploadStatus: 'UPLOADED',
+                metaVideoId: video.id,
+                metaImageHash: thumbHash,
+              },
+            });
+            await this.jobLog.log(
+              jobId,
+              `Uploaded video ${asset.filename} → ${video.id}`,
+              {
+                category: 'asset_upload',
+                metadata: {
+                  creativeGroupId,
+                  assetId: asset.id,
+                  metaVideoId: video.id,
+                  metaImageHash: thumbHash,
+                },
+              },
+            );
+          } finally {
+            await cleanup();
           }
-        }
+        } else {
+          const buffer = await this.storage.readFile(uploadJob.storagePath!, relative);
 
+          let hash: string | null = null;
+          if (orgId) {
+            hash = await this.imageCache.lookup(orgId, metaAccountId, buffer);
+          }
+
+          if (!hash) {
+            const result = await this.metaApi.uploadImage(
+              accessToken,
+              metaAccountId,
+              buffer,
+              asset.filename,
+            );
+            hash = result.hash;
+            if (orgId) {
+              await this.imageCache.store(orgId, metaAccountId, buffer, hash, asset.filename);
+            }
+          }
+
+          await this.prisma.asset.update({
+            where: { id: asset.id },
+            data: { uploadStatus: 'UPLOADED', metaImageHash: hash },
+          });
+          await this.jobLog.log(
+            jobId,
+            `Uploaded image ${asset.filename} → hash ${hash?.slice(0, 12)}…`,
+            {
+              category: 'asset_upload',
+              metadata: { creativeGroupId, assetId: asset.id, metaImageHash: hash },
+            },
+          );
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
         await this.prisma.asset.update({
           where: { id: asset.id },
-          data: { uploadStatus: 'UPLOADED', metaImageHash: hash },
+          data: { uploadStatus: 'FAILED', errorMessage: message },
         });
-      }),
-    );
+        await this.jobLog.log(jobId, `Failed uploading ${asset.filename}: ${message}`, {
+          category: 'asset_upload',
+          level: 'ERROR',
+          metadata: { creativeGroupId, assetId: asset.id },
+        });
+        await this.jobsService.emitProgress(jobId);
+        throw err;
+      }
 
-    await this.jobLog.log(jobId, `Assets uploaded for creative ${group.index}`, {
-      category: 'asset_upload',
-      metadata: { creativeGroupId, durationMs: Date.now() - startedAt },
-    });
+      await this.jobsService.emitProgress(jobId);
+    }
+
+    await this.jobLog.log(
+      jobId,
+      `${isVideo ? 'Videos' : 'Images'} uploaded for creative ${group.index}`,
+      {
+        category: 'asset_upload',
+        metadata: { creativeGroupId, durationMs: Date.now() - startedAt, mediaType: uploadJob.mediaType },
+      },
+    );
 
     await this.creativeQueue.add('create-creative', { jobId, creativeGroupId });
   }
 
   async onCompleted(job: Job<AssetUploadPayload>) {
-    await this.emitProgress(job.data.jobId);
+    await this.jobsService.emitProgress(job.data.jobId);
   }
 
   async onFailed(job: Job<AssetUploadPayload>, error: Error) {
@@ -115,11 +220,6 @@ export class AssetUploadProcessor extends WorkerHost {
       'ASSET_UPLOAD',
       new Error(message),
     );
-    await this.emitProgress(job.data.jobId);
-  }
-
-  private async emitProgress(jobId: string) {
-    const job = await this.prisma.uploadJob.findUnique({ where: { id: jobId } });
-    if (job) this.progressGateway.emitProgress(jobId, this.jobsService.toProgress(job));
+    await this.jobsService.emitProgress(job.data.jobId);
   }
 }

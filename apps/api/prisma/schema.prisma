@@ -490,6 +490,8 @@ model Asset {
   storageKey      String?           @map("storage_key")
   storageUrl      String?           @map("storage_url")
   metaImageHash   String?           @map("meta_image_hash")
+  /// Meta Graph video id from Advideos upload (VIDEO jobs)
+  metaVideoId     String?           @map("meta_video_id")
   width           Int?
   height          Int?
   fileSize        Int?              @map("file_size")

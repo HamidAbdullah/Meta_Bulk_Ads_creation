@@ -1,4 +1,15 @@
-import { CREATIVE_FOLDERS, IMAGE_EXTENSIONS, REQUIRED_FOLDERS } from './constants';
+import {
+  CREATIVE_FOLDERS,
+  MEDIA_TYPES,
+  REQUIRED_FOLDERS,
+  type MediaTypeKey,
+} from './constants';
+import {
+  creativeIndexExamples,
+  extensionsForMediaType,
+  isMediaFileForType,
+  parseCreativeIndex,
+} from './media-files';
 import {
   PLACEMENT_LABELS,
   buildFolderLevelPlacementMapping,
@@ -17,17 +28,9 @@ import type {
   ValidationWarning,
 } from './types';
 
-const INDEX_PATTERN = /^(\d+)\.(jpg|jpeg|png|webp)$/i;
-
-export function parseCreativeIndex(filename: string): string | null {
-  const match = filename.match(INDEX_PATTERN);
-  return match ? match[1].padStart(3, '0') : null;
-}
-
-export function isImageFile(filename: string): boolean {
-  const lower = filename.toLowerCase();
-  return IMAGE_EXTENSIONS.some((ext) => lower.endsWith(ext));
-}
+export type MediaValidationOptions = {
+  mediaType?: MediaTypeKey;
+};
 
 /** Verify buffer looks like a readable JPEG, PNG, or WebP (no pixel-dimension checks). */
 export function hasReadableImageHeader(buffer: Uint8Array | null | undefined): boolean {
@@ -56,6 +59,42 @@ export function hasReadableImageHeader(buffer: Uint8Array | null | undefined): b
   return false;
 }
 
+/** Basic container checks for mp4/mov (ftyp) and webm (EBML). */
+export function hasReadableVideoHeader(buffer: Uint8Array | null | undefined): boolean {
+  if (!buffer || buffer.length < 12) return false;
+
+  // ISO BMFF (mp4 / mov / m4v): ....ftyp
+  if (
+    buffer[4] === 0x66 &&
+    buffer[5] === 0x74 &&
+    buffer[6] === 0x79 &&
+    buffer[7] === 0x70
+  ) {
+    return true;
+  }
+
+  // EBML / WebM
+  if (
+    buffer[0] === 0x1a &&
+    buffer[1] === 0x45 &&
+    buffer[2] === 0xdf &&
+    buffer[3] === 0xa3
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+export function hasReadableMediaHeader(
+  buffer: Uint8Array | null | undefined,
+  mediaType: MediaTypeKey = MEDIA_TYPES.IMAGE,
+): boolean {
+  return mediaType === MEDIA_TYPES.VIDEO
+    ? hasReadableVideoHeader(buffer)
+    : hasReadableImageHeader(buffer);
+}
+
 function emptyFolderFiles(): Record<CreativeFolderKey, string[]> {
   return Object.fromEntries(REQUIRED_FOLDERS.map((f) => [f, [] as string[]])) as Record<
     CreativeFolderKey,
@@ -77,6 +116,10 @@ function unreadableKey(index: string, folder: CreativeFolderKey, filename: strin
   return `${index}:${folder}:${filename}`;
 }
 
+function mediaNoun(mediaType: MediaTypeKey): string {
+  return mediaType === MEDIA_TYPES.VIDEO ? 'video' : 'image';
+}
+
 /**
  * Build per-index source maps from uploaded folder files, excluding unreadable assets.
  */
@@ -84,12 +127,16 @@ export function buildIndexSourceMaps(
   folderFiles: Record<string, string[]>,
   pathMap?: Record<string, string>,
   unreadableAssets: UnreadableAssetRef[] = [],
+  options: MediaValidationOptions = {},
 ): {
   byIndex: Map<string, IndexSourceMap>;
   folderImageCounts: Record<CreativeFolderKey, number>;
   issues: ValidationIssue[];
   warnings: ValidationWarning[];
 } {
+  const mediaType = options.mediaType ?? MEDIA_TYPES.IMAGE;
+  const allowedExt = extensionsForMediaType(mediaType);
+  const noun = mediaNoun(mediaType);
   const files = normalizeFolderFiles(folderFiles);
   const unreadable = new Set(
     unreadableAssets.map((u) => unreadableKey(u.index, u.folder, u.filename)),
@@ -104,21 +151,21 @@ export function buildIndexSourceMaps(
     const filenameCounts = new Map<string, number>();
 
     for (const filename of files[folder]) {
-      if (!isImageFile(filename)) {
+      if (!isMediaFileForType(filename, mediaType)) {
         issues.push({
           creativeIndex: '*',
           code: 'UNSUPPORTED_FORMAT',
-          message: `Unsupported file format in ${folder}: ${filename}. Use ${IMAGE_EXTENSIONS.join(', ')}.`,
+          message: `Unsupported file format in ${folder}: ${filename}. Use ${allowedExt.join(', ')}.`,
         });
         continue;
       }
 
-      const index = parseCreativeIndex(filename);
+      const index = parseCreativeIndex(filename, mediaType);
       if (!index) {
         issues.push({
           creativeIndex: '*',
           code: 'INVALID_FILENAME',
-          message: `Invalid filename in ${folder}: ${filename}. Use index format like 001.jpg, 002.png.`,
+          message: `Invalid filename in ${folder}: ${filename}. Use index format like ${creativeIndexExamples(mediaType)}.`,
         });
         continue;
       }
@@ -129,7 +176,7 @@ export function buildIndexSourceMaps(
         issues.push({
           creativeIndex: index,
           code: 'UNREADABLE_FILE',
-          message: `Unreadable image in ${folder}: ${filename}`,
+          message: `Unreadable ${noun} in ${folder}: ${filename}`,
         });
         continue;
       }
@@ -154,7 +201,7 @@ export function buildIndexSourceMaps(
         warnings.push({
           code: 'DUPLICATE_FILE',
           message: `Duplicate file in ${folder}: ${filename} (${count} copies). Using the first occurrence.`,
-          creativeIndex: parseCreativeIndex(filename) ?? '*',
+          creativeIndex: parseCreativeIndex(filename, mediaType) ?? '*',
           targetFolder: folder,
         });
       }
@@ -167,14 +214,15 @@ export function buildIndexSourceMaps(
 /**
  * Group creatives by index and fill Square / Vertical / Horizontal via placement fallbacks.
  * Creatives = union of all valid indexes (never discard); each group gets all three placements
- * whenever at least one source image exists for that index.
+ * whenever at least one source file exists for that index.
  */
 export function groupCreativesByIndex(
   folderFiles: Record<string, string[]>,
   pathMap?: Record<string, string>,
   unreadableAssets: UnreadableAssetRef[] = [],
+  options: MediaValidationOptions = {},
 ): CreativeGroupDefinition[] {
-  const { byIndex } = buildIndexSourceMaps(folderFiles, pathMap, unreadableAssets);
+  const { byIndex } = buildIndexSourceMaps(folderFiles, pathMap, unreadableAssets, options);
   const groups: CreativeGroupDefinition[] = [];
 
   for (const index of Array.from(byIndex.keys()).sort((a, b) => a.localeCompare(b))) {
@@ -216,12 +264,16 @@ export function buildValidationReport(
   folderFiles: Record<string, string[]>,
   unreadableAssets: UnreadableAssetRef[] = [],
   pathMap?: Record<string, string>,
+  options: MediaValidationOptions = {},
 ): ValidationReport {
+  const mediaType = options.mediaType ?? MEDIA_TYPES.IMAGE;
+  const noun = mediaNoun(mediaType);
   const files = normalizeFolderFiles(folderFiles);
   const { byIndex, folderImageCounts, issues, warnings } = buildIndexSourceMaps(
     files,
     pathMap,
     unreadableAssets,
+    options,
   );
 
   const missingFolders = REQUIRED_FOLDERS.filter((f) => folderImageCounts[f] === 0);
@@ -233,7 +285,7 @@ export function buildValidationReport(
     warnings.push({
       code: 'MISSING_FOLDER',
       message: entry?.sourceFolder
-        ? `${PLACEMENT_LABELS[folder]} folder missing. ${PLACEMENT_LABELS[folder]} placements will use ${fallbackLabel} images. Meta performance may decrease.`
+        ? `${PLACEMENT_LABELS[folder]} folder missing. ${PLACEMENT_LABELS[folder]} placements will use ${fallbackLabel} ${noun}s. Meta performance may decrease.`
         : `${PLACEMENT_LABELS[folder]} folder missing (${folder}).`,
       missingFolders: [folder],
       targetFolder: folder,
@@ -276,10 +328,10 @@ export function buildValidationReport(
         const fallback = resolved[folder];
         const sourceLabel = fallback
           ? PLACEMENT_LABELS[fallback.source.folder]
-          : 'available images';
+          : `available ${noun}s`;
         warnings.push({
           code: 'MISSING_INDEX_ASSET',
-          message: `Creative ${index}: missing image in ${PLACEMENT_LABELS[folder]} folder — using ${sourceLabel} fallback.`,
+          message: `Creative ${index}: missing ${noun} in ${PLACEMENT_LABELS[folder]} folder — using ${sourceLabel} fallback.`,
           creativeIndex: index,
           targetFolder: folder,
           sourceFolder: fallback?.source.folder,
@@ -301,13 +353,16 @@ export function buildValidationReport(
     issues.push({
       creativeIndex: '*',
       code: 'NO_VALID_IMAGES',
-      message:
-        'No valid images found. Upload at least one indexed image (e.g. 001.jpg) in Square, Vertical, or Horizontal folders.',
+      message: `No valid ${noun}s found. Upload at least one indexed ${noun} (e.g. ${creativeIndexExamples(mediaType)}) in Square, Vertical, or Horizontal folders.`,
     });
   }
 
   const validCount = creatives.filter((c) => c.valid).length;
-  const recommendations = recommendationForMissingFolders(missingFolders, placementMapping);
+  const recommendations = recommendationForMissingFolders(
+    missingFolders,
+    placementMapping,
+    noun === 'video' ? 'video' : 'image',
+  );
 
   // Deduplicate fallback warnings per creative+placement (MISSING_INDEX_ASSET + PLACEMENT_FALLBACK)
   const uniqueWarnings = dedupeWarnings(warnings);

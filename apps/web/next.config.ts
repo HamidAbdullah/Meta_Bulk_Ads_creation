@@ -92,10 +92,12 @@ const nextConfig: NextConfig = {
     ];
   },
   experimental: {
-    // Facebook login syncs Meta assets via /api/v1 rewrite; default 30s proxy timeout causes 500s.
-    proxyTimeout: 120_000,
+    // Creative bulk uploads (videos up to 2 GB × many files) need long proxy windows.
+    // Default 30s and previous 120s both cause aborts on large folders.
+    proxyTimeout: 3_600_000,
     serverActions: {
-      bodySizeLimit: '500mb',
+      // Not used by XHR multipart uploads, but keep elevated for any server actions.
+      bodySizeLimit: '2gb',
     },
   },
 };

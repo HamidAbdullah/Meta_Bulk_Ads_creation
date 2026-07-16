@@ -1,6 +1,7 @@
 /**
  * Dev server with HTTP + WebSocket proxy to the Nest API.
  * Next.js rewrites do not reliably proxy /socket.io (no path segment) or WS upgrades.
+ * Multipart creative uploads stream through to the API without buffering in the proxy.
  */
 const { createServer } = require('http');
 const { parse } = require('url');
@@ -19,6 +20,9 @@ const proxy = httpProxy.createProxyServer({
   target: apiOrigin,
   ws: true,
   changeOrigin: true,
+  // Large creative uploads — do not time out quickly; stream body through.
+  proxyTimeout: 3_600_000,
+  timeout: 3_600_000,
 });
 
 proxy.on('error', (err, req, res) => {
@@ -54,6 +58,11 @@ app.prepare().then(() => {
 
     handle(req, res, parse(req.url || '', true));
   });
+
+  // Avoid Node default request timeouts aborting multi-GB folder uploads.
+  server.requestTimeout = 0;
+  server.headersTimeout = 0;
+  server.timeout = 0;
 
   server.on('upgrade', (req, socket, head) => {
     const pathname = normalizeProxyUrl(req);

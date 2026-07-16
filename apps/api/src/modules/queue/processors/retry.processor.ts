@@ -30,7 +30,12 @@ export class RetryProcessor extends WorkerHost {
     await this.prisma.metaCreative.deleteMany({ where: { creativeGroupId } });
     await this.prisma.asset.updateMany({
       where: { creativeGroupId },
-      data: { uploadStatus: 'PENDING', metaImageHash: null, errorMessage: null },
+      data: {
+        uploadStatus: 'PENDING',
+        metaImageHash: null,
+        metaVideoId: null,
+        errorMessage: null,
+      },
     });
 
     await this.assetQueue.add('upload-assets', { jobId, creativeGroupId }, {

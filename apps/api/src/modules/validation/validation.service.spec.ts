@@ -15,6 +15,54 @@ describe('Creative Validation with placement fallbacks', () => {
     expect(report.status).toBe('VALID');
   });
 
+  it('accepts square / vertical / horizontal folder names', () => {
+    const { folderFiles } = collectFolderFilesFromPaths([
+      'Casuals/square/001.jpg',
+      'Casuals/vertical/001.jpg',
+      'Casuals/horizontal/001.jpg',
+    ]);
+    const report = buildValidationReport(folderFiles);
+    expect(report.totalCreatives).toBe(1);
+    expect(report.valid).toBe(true);
+    expect(report.status).toBe('VALID');
+    expect(report.folderSummary).toEqual({
+      square: 1,
+      vertical: 1,
+      horizontal: 1,
+      creativesToGenerate: 1,
+    });
+  });
+
+  it('validates video files with the same folder structure', () => {
+    const { folderFiles } = collectFolderFilesFromPaths(
+      ['Campaign/square/001.mp4', 'Campaign/vertical/001.mp4'],
+      { mediaType: 'VIDEO' },
+    );
+    const report = buildValidationReport(folderFiles, [], undefined, { mediaType: 'VIDEO' });
+    expect(report.totalCreatives).toBe(1);
+    expect(report.valid).toBe(true);
+    expect(report.status).toBe('VALID_WITH_WARNINGS');
+    expect(report.folderSummary.horizontal).toBe(0);
+  });
+
+  it('accepts size-prefixed video filenames like 1080x1080 01.mp4', () => {
+    const { folderFiles } = collectFolderFilesFromPaths(
+      [
+        'VIDEO PRE-Book Now/1080x1080/1080x1080 01.mp4',
+        'VIDEO PRE-Book Now/1080x1080/1080x1080 02.mp4',
+        'VIDEO PRE-Book Now/1080x1920/1080x1920 01.mp4',
+        'VIDEO PRE-Book Now/1080x1920/1080x1920 02.mp4',
+      ],
+      { mediaType: 'VIDEO' },
+    );
+    const report = buildValidationReport(folderFiles, [], undefined, { mediaType: 'VIDEO' });
+    expect(report.issues.filter((i) => i.code === 'INVALID_FILENAME')).toHaveLength(0);
+    expect(report.totalCreatives).toBe(2);
+    expect(report.valid).toBe(true);
+    expect(report.folderSummary.square).toBe(2);
+    expect(report.folderSummary.vertical).toBe(2);
+  });
+
   it('groups matching indexes as valid regardless of image dimensions', () => {
     const report = buildValidationReport({
       '1080X1080': ['001.jpg', '002.jpg'],

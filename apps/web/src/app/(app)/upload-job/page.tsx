@@ -9,7 +9,12 @@ import { isValidUrl, normalizeUrl } from '@/lib/url';
 import { useAuthStore } from '@/stores/auth-store';
 import { useMetaStore } from '@/stores/meta-store';
 import { isMetaAccountDbId } from '@/lib/meta-account-id';
-import { useWizardStore, WIZARD_MAX_STEP } from '@/stores/wizard-store';
+import {
+  useWizardStore,
+  waitForWizardHydration,
+  shouldResumeWizardJob,
+  WIZARD_MAX_STEP,
+} from '@/stores/wizard-store';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -52,13 +57,73 @@ function UploadJobWizard() {
   const filterAccountId = useMetaStore((s) => s.filterAccountId);
   const qc = useQueryClient();
   const w = useWizardStore();
+  const [entryReady, setEntryReady] = useState(false);
+  const [resumedJobStatus, setResumedJobStatus] = useState<string | null>(null);
 
+  // Bulk upload entry: resume only failed / in-progress jobs; otherwise Create New.
   useEffect(() => {
-    if (searchParams.get('fresh') === '1') {
-      useWizardStore.getState().reset();
-      router.replace('/upload-job');
+    let cancelled = false;
+
+    async function resolveEntry() {
+      await waitForWizardHydration();
+      if (cancelled) return;
+
+      if (searchParams.get('fresh') === '1') {
+        useWizardStore.getState().reset();
+        setResumedJobStatus(null);
+        setEntryReady(true);
+        router.replace('/upload-job');
+        return;
+      }
+
+      const state = useWizardStore.getState();
+
+      if (!token) {
+        setEntryReady(true);
+        return;
+      }
+
+      if (!state.jobId) {
+        // Leftover launch/upload local state without a job → Create New
+        if (state.validationReport || state.step >= 6) {
+          useWizardStore.getState().reset();
+        }
+        setResumedJobStatus(null);
+        setEntryReady(true);
+        return;
+      }
+
+      try {
+        const job = await api.get<{ id: string; status: string; validationReport?: unknown }>(
+          `/jobs/${state.jobId}`,
+          token,
+        );
+        if (cancelled) return;
+
+        const hasReport = Boolean(job.validationReport ?? state.validationReport);
+        if (shouldResumeWizardJob(job.status, hasReport)) {
+          setResumedJobStatus(job.status);
+          if (job.validationReport && !state.validationReport) {
+            useWizardStore.getState().setField('validationReport', job.validationReport);
+          }
+        } else {
+          useWizardStore.getState().reset();
+          setResumedJobStatus(null);
+        }
+      } catch {
+        if (cancelled) return;
+        useWizardStore.getState().reset();
+        setResumedJobStatus(null);
+      }
+
+      setEntryReady(true);
     }
-  }, [searchParams, router]);
+
+    void resolveEntry();
+    return () => {
+      cancelled = true;
+    };
+  }, [token, searchParams, router]);
 
   useEffect(() => {
     if (w.step > WIZARD_MAX_STEP) {
@@ -321,6 +386,24 @@ function UploadJobWizard() {
   const validate = useMutation({
     mutationFn: async () => {
       if (!files?.length || !w.jobId) throw new Error('Missing files or job');
+
+      const isVideo = w.mediaType === 'VIDEO';
+      const maxFileBytes = isVideo ? 2 * 1024 * 1024 * 1024 : 100 * 1024 * 1024;
+      const maxFiles = isVideo ? 10_000 : 50_000;
+      const capLabel = isVideo ? '2 GB' : '100 MB';
+      const noun = isVideo ? 'Video' : 'Image';
+
+      if (files.length > maxFiles) {
+        throw new Error(
+          `Too many files. Maximum is ${maxFiles.toLocaleString()} ${noun.toLowerCase()}s per upload.`,
+        );
+      }
+      for (const f of Array.from(files)) {
+        if (f.size > maxFileBytes) {
+          throw new Error(`${noun} exceeds maximum size (${capLabel}): ${f.name}`);
+        }
+      }
+
       const fd = new FormData();
       Array.from(files).forEach((f) => {
         const relativePath =
@@ -339,6 +422,7 @@ function UploadJobWizard() {
         {
           onProgress: setUploadProgress,
           signal: controller.signal,
+          mediaType: w.mediaType,
         },
       );
     },
@@ -361,7 +445,12 @@ function UploadJobWizard() {
   const launch = useMutation({
     mutationFn: () =>
       api.post(`/upload/jobs/${w.jobId}/launch`, { publishStatus: w.publishStatus }, token),
-    onSuccess: () => router.push(`/jobs/${w.jobId}`),
+    onSuccess: () => {
+      const id = useWizardStore.getState().jobId;
+      useWizardStore.getState().reset();
+      setResumedJobStatus(null);
+      router.push(`/jobs/${id}`);
+    },
     onError: (e: Error) => {
       if (e instanceof ApiError && e.details && typeof e.details === 'object') {
         const details = e.details as MetaLaunchAssetValidation;
@@ -377,9 +466,43 @@ function UploadJobWizard() {
 
   const report = w.validationReport as ValidationReport | null;
 
+  if (!entryReady) {
+    return (
+      <div className="max-w-3xl space-y-6">
+        <h1 className="text-3xl font-bold">Bulk Upload Wizard</h1>
+        <p className="text-sm text-muted-foreground">Loading wizard…</p>
+      </div>
+    );
+  }
+
   return (
     <div className="max-w-3xl space-y-6">
-      <h1 className="text-3xl font-bold">Bulk Upload Wizard</h1>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <h1 className="text-3xl font-bold">Bulk Upload Wizard</h1>
+        {(w.jobId || w.step > 1) && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              useWizardStore.getState().reset();
+              setResumedJobStatus(null);
+              setFiles(null);
+              setFormError('');
+              setLaunchAssetError(null);
+              router.replace('/upload-job?fresh=1');
+            }}
+          >
+            Start new upload
+          </Button>
+        )}
+      </div>
+      {resumedJobStatus && (
+        <p className="text-sm text-muted-foreground rounded-lg border bg-muted/30 px-3 py-2">
+          Resuming job ({resumedJobStatus.replace(/_/g, ' ').toLowerCase()}). Use{' '}
+          <strong>Start new upload</strong> to discard and create a new bulk upload.
+        </p>
+      )}
       <div className="flex gap-2 text-xs">
         {STEPS.map((s, i) => (
           <span key={s} className={i + 1 <= w.step ? 'text-primary font-medium' : 'text-muted-foreground'}>
@@ -412,16 +535,19 @@ function UploadJobWizard() {
               </button>
               <button
                 type="button"
-                disabled
-                className="rounded-lg border border-dashed p-4 text-left opacity-60 cursor-not-allowed"
+                onClick={() => w.setField('mediaType', 'VIDEO')}
+                className={`rounded-lg border p-4 text-left transition-colors ${
+                  w.mediaType === 'VIDEO' ? 'border-primary bg-primary/5' : 'border-border'
+                }`}
               >
                 <p className="font-medium">Video Ads</p>
-                <p className="text-sm text-muted-foreground mt-1">Coming soon</p>
+                <p className="text-sm text-muted-foreground mt-1">
+                  Same folder structure as images (square / vertical / horizontal or size names).
+                  Videos upload to Meta Advideos and launch with placement Asset Feed Spec.
+                </p>
               </button>
             </div>
-            <Button onClick={w.nextStep} disabled={w.mediaType !== 'IMAGE'}>
-              Next
-            </Button>
+            <Button onClick={w.nextStep}>Next</Button>
           </CardContent>
         </Card>
       )}
@@ -699,13 +825,21 @@ function UploadJobWizard() {
           <CardContent className="space-y-4">
             <p className="text-sm text-muted-foreground">
               Select your <strong>main folder</strong> (e.g. Casuals). Include any combination of
-              placement subfolders — missing placements are filled with smart fallbacks and shown
-              as warnings:
+              placement subfolders — use <strong>size</strong> names or <strong>placement</strong> names
+              (same for images and videos). Missing placements use smart fallbacks:
             </p>
             <ul className="text-sm text-muted-foreground list-disc pl-5 space-y-1">
-              <li><code className="text-xs">1080X1080</code> — Square (optional if another placement exists)</li>
-              <li><code className="text-xs">1080X1920</code> — Vertical / Story (optional)</li>
-              <li><code className="text-xs">1200X628</code> — Horizontal / Landscape (optional)</li>
+              <li>
+                Square — <code className="text-xs">1080X1080</code> or <code className="text-xs">square</code>
+              </li>
+              <li>
+                Vertical — <code className="text-xs">1080X1920</code>,{' '}
+                <code className="text-xs">vertical</code>, or <code className="text-xs">story</code>
+              </li>
+              <li>
+                Horizontal — <code className="text-xs">1200X628</code>,{' '}
+                <code className="text-xs">horizontal</code>, or <code className="text-xs">landscape</code>
+              </li>
             </ul>
             <div className="rounded-lg border border-sky-300/80 bg-sky-50 px-3 py-2 text-sm text-sky-950 dark:border-sky-700/50 dark:bg-sky-950/40 dark:text-sky-100">
               <p className="font-medium">Recommended</p>
@@ -715,10 +849,20 @@ function UploadJobWizard() {
               </p>
             </div>
             <p className="text-sm text-muted-foreground">
-              Name images by index across folders: <code className="text-xs">001.jpg</code>,{' '}
-              <code className="text-xs">002.jpg</code>… Folder names are case-insensitive (e.g. 1080x1080).
-              Creatives are built from the full set of indexes found — never discarded when a
-              placement is missing.
+              {w.mediaType === 'VIDEO' ? (
+                <>
+                  Name videos by index: <code className="text-xs">001.mp4</code> or{' '}
+                  <code className="text-xs">1080x1080 01.mp4</code>… Accepted: .mp4, .mov, .webm.
+                </>
+              ) : (
+                <>
+                  Name images by index: <code className="text-xs">001.jpg</code> or{' '}
+                  <code className="text-xs">1080x1080 01.jpg</code>… Accepted: .jpg, .jpeg, .png,
+                  .webp.
+                </>
+              )}{' '}
+              Folder names are case-insensitive. Creatives are built from all indexes found — never
+              discarded when a placement is missing.
             </p>
             <input
               type="file"
@@ -727,16 +871,34 @@ function UploadJobWizard() {
               multiple
               onChange={(e) => setFiles(e.target.files)}
             />
-            {files && <p className="text-sm">{files.length} files selected</p>}
+            {files && (
+              <p className="text-sm">
+                {files.length.toLocaleString()} files selected
+                {w.mediaType === 'VIDEO'
+                  ? ' (max 2 GB each, up to 10,000 files)'
+                  : ' (max 100 MB each, up to 50,000 files)'}
+              </p>
+            )}
             {validate.isPending && (
               <div className="space-y-2">
                 <Progress value={uploadProgress} />
-                <p className="text-xs text-muted-foreground">Uploading… {uploadProgress}%</p>
+                <p className="text-sm font-medium">
+                  {uploadProgress >= 100
+                    ? 'Completed'
+                    : uploadProgress > 0
+                      ? `Uploading… ${uploadProgress}%`
+                      : 'Uploading…'}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Files stream to disk on the server. Validation runs after the upload finishes.
+                </p>
               </div>
             )}
             {formError && <p className="text-sm text-destructive">{formError}</p>}
             <div className="flex gap-2">
-              <Button variant="outline" onClick={w.prevStep}>Back</Button>
+              <Button variant="outline" onClick={w.prevStep} disabled={validate.isPending}>
+                Back
+              </Button>
               {validate.isPending ? (
                 <Button
                   variant="destructive"
@@ -746,7 +908,7 @@ function UploadJobWizard() {
                 </Button>
               ) : (
                 <Button onClick={() => validate.mutate()} disabled={!files?.length}>
-                  Validate
+                  Upload & Validate
                 </Button>
               )}
             </div>
@@ -773,7 +935,7 @@ function UploadJobWizard() {
               </div>
             </div>
 
-            <UploadValidationSummary report={report} />
+            <UploadValidationSummary report={report} mediaType={w.mediaType} />
 
             <div className="rounded-lg border p-3 text-sm bg-muted/20 space-y-1">
               <p>

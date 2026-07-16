@@ -6,12 +6,60 @@ export const CREATIVE_FOLDERS = {
 
 export const REQUIRED_FOLDERS = Object.values(CREATIVE_FOLDERS);
 
+/**
+ * Canonical placement folder keys plus friendly aliases.
+ * Size names and human names both resolve to the same placement slot.
+ * Same aliases apply to image and video uploads.
+ */
+export const FOLDER_ALIASES: Record<string, (typeof CREATIVE_FOLDERS)[keyof typeof CREATIVE_FOLDERS]> = {
+  '1080X1080': CREATIVE_FOLDERS.SQUARE,
+  '1080X1920': CREATIVE_FOLDERS.STORY,
+  '1200X628': CREATIVE_FOLDERS.LANDSCAPE,
+  SQUARE: CREATIVE_FOLDERS.SQUARE,
+  VERTICAL: CREATIVE_FOLDERS.STORY,
+  STORY: CREATIVE_FOLDERS.STORY,
+  HORIZONTAL: CREATIVE_FOLDERS.LANDSCAPE,
+  LANDSCAPE: CREATIVE_FOLDERS.LANDSCAPE,
+};
+
+/** Display hints for upload UI (size name or placement name). */
+export const FOLDER_NAME_HINTS: Record<
+  (typeof CREATIVE_FOLDERS)[keyof typeof CREATIVE_FOLDERS],
+  readonly string[]
+> = {
+  [CREATIVE_FOLDERS.SQUARE]: ['1080X1080', 'square'],
+  [CREATIVE_FOLDERS.STORY]: ['1080X1920', 'vertical', 'story'],
+  [CREATIVE_FOLDERS.LANDSCAPE]: ['1200X628', 'horizontal', 'landscape'],
+};
+
 export const MEDIA_TYPES = {
   IMAGE: 'IMAGE',
   VIDEO: 'VIDEO',
 } as const;
 
+export type MediaTypeKey = (typeof MEDIA_TYPES)[keyof typeof MEDIA_TYPES];
+
 export const IMAGE_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.webp'] as const;
+export const VIDEO_EXTENSIONS = ['.mp4', '.mov', '.webm'] as const;
+
+/** Per-file and per-request upload caps (disk-streamed; not held in RAM). */
+export const UPLOAD_LIMITS = {
+  IMAGE: {
+    maxFileBytes: 100 * 1024 * 1024, // 100 MB
+    maxFiles: 50_000,
+    label: '100 MB',
+  },
+  VIDEO: {
+    maxFileBytes: 2 * 1024 * 1024 * 1024, // 2 GB
+    maxFiles: 10_000,
+    label: '2 GB',
+  },
+  /** Absolute Multer ceiling (covers videos). Media-type checks enforce lower image caps. */
+  ABSOLUTE_MAX_FILE_BYTES: 2 * 1024 * 1024 * 1024,
+  ABSOLUTE_MAX_FILES: 50_000,
+  /** Multipart text fields (e.g. relativePaths) */
+  FIELD_SIZE_BYTES: 64 * 1024 * 1024,
+} as const;
 
 export const QUEUE_NAMES = {
   VALIDATION: 'validation',

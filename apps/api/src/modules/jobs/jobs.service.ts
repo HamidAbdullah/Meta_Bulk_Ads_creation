@@ -12,7 +12,7 @@ import { QueueOrchestratorService } from '../queue/queue-orchestrator.service';
 import { JobProgressGateway } from '../websocket/job-progress.gateway';
 import { MetaObjectiveService } from '../meta/meta-objective.service';
 import { parseOptionalMetaAccountDbId } from '../meta/meta-account-id.util';
-import { toJobProgress } from './job-progress.util';
+import { loadJobProgress, toJobProgress } from './job-progress.util';
 import type { AuthUser } from '../../common/decorators/current-user.decorator';
 
 @Injectable()
@@ -138,7 +138,8 @@ export class JobsService {
       where: { id },
       data: { status: JobStatus.CANCELLED, cancelledAt: new Date() },
     });
-    this.progressGateway.emitProgress(id, toJobProgress(updated));
+    const progress = await loadJobProgress(this.prisma, id);
+    if (progress) this.progressGateway.emitProgress(id, progress);
     return updated;
   }
 
@@ -155,10 +156,6 @@ export class JobsService {
       throw new BadRequestException(
         `Only failed jobs can be retried (status: ${job.status}, failed ads: ${job.failedAds})`,
       );
-    }
-
-    if (job.mediaType === MediaType.VIDEO) {
-      throw new BadRequestException('Video bulk upload is not supported yet');
     }
 
     await this.queueOrchestrator.retryFailed(id);
@@ -248,5 +245,10 @@ export class JobsService {
 
   toProgress(job: Parameters<typeof toJobProgress>[0]) {
     return toJobProgress(job);
+  }
+
+  async emitProgress(jobId: string) {
+    const progress = await loadJobProgress(this.prisma, jobId);
+    if (progress) this.progressGateway.emitProgress(jobId, progress);
   }
 }

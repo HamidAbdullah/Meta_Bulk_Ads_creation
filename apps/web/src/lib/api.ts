@@ -160,17 +160,22 @@ export const api = {
     path: string,
     formData: FormData,
     token?: string | null,
-    options?: { onProgress?: (percent: number) => void; signal?: AbortSignal },
+    options?: {
+      onProgress?: (percent: number) => void;
+      signal?: AbortSignal;
+      mediaType?: 'IMAGE' | 'VIDEO';
+    },
   ): Promise<T> =>
     new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       xhr.open('POST', `${resolveApiBaseUrl()}${path}`);
       if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
       xhr.withCredentials = true;
+      // No xhr.timeout — large video folders can take many minutes.
 
       xhr.upload.onprogress = (event) => {
         if (event.lengthComputable && options?.onProgress) {
-          options.onProgress(Math.round((event.loaded / event.total) * 100));
+          options.onProgress(Math.min(99, Math.round((event.loaded / event.total) * 100)));
         }
       };
 
@@ -183,6 +188,7 @@ export const api = {
       xhr.onload = () => {
         options?.signal?.removeEventListener('abort', onAbort);
         if (xhr.status >= 200 && xhr.status < 300) {
+          options?.onProgress?.(100);
           try {
             resolve((xhr.responseText ? JSON.parse(xhr.responseText) : undefined) as T);
           } catch {
@@ -197,12 +203,19 @@ export const api = {
           /* ignore */
         }
         const raw = errBody.message;
-        const message = Array.isArray(raw)
+        const serverMessage = Array.isArray(raw)
           ? raw.join('. ')
           : typeof raw === 'string'
             ? raw
             : xhr.statusText || 'Upload failed';
-        reject(new ApiError(xhr.status, message, errBody.details, extractApiErrorCode(errBody)));
+        reject(
+          new ApiError(
+            xhr.status,
+            mapUploadFailureMessage(serverMessage, xhr.status, options?.mediaType),
+            errBody.details,
+            extractApiErrorCode(errBody),
+          ),
+        );
       };
 
       xhr.onerror = () => {
@@ -218,6 +231,29 @@ export const api = {
       xhr.send(formData);
     }),
 };
+
+function mapUploadFailureMessage(
+  serverMessage: string,
+  status: number,
+  mediaType?: 'IMAGE' | 'VIDEO',
+): string {
+  const lower = serverMessage.toLowerCase();
+  const cap = mediaType === 'VIDEO' ? '2 GB' : '100 MB';
+  const noun = mediaType === 'VIDEO' ? 'Video' : 'Image';
+
+  if (
+    status === 413 ||
+    lower.includes('payload too large') ||
+    lower.includes('request entity too large') ||
+    lower.includes('entity too large')
+  ) {
+    return 'Upload exceeds server limit. Try fewer files per request, or contact support if this persists.';
+  }
+  if (lower.includes('file too large') || lower.includes('limit_file_size')) {
+    return `${noun} exceeds maximum size (${cap}).`;
+  }
+  return serverMessage || 'Upload failed';
+}
 
 function extractApiErrorCode(err: ApiErrorBody): string | undefined {
   return typeof err.code === 'string'

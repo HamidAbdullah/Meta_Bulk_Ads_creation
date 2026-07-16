@@ -28,7 +28,15 @@ function WarningCard({ warning }: { warning: ValidationWarning }) {
   );
 }
 
-export function UploadValidationSummary({ report }: { report: ValidationReport }) {
+export function UploadValidationSummary({
+  report,
+  mediaType = 'IMAGE',
+}: {
+  report: ValidationReport;
+  mediaType?: 'IMAGE' | 'VIDEO';
+}) {
+  const mediaLabel = mediaType === 'VIDEO' ? 'Videos' : 'Images';
+  const mediaNoun = mediaType === 'VIDEO' ? 'videos' : 'images';
   const summary = report.folderSummary ?? {
     square: 0,
     vertical: 0,
@@ -56,7 +64,7 @@ export function UploadValidationSummary({ report }: { report: ValidationReport }
         {!isLaunchable
           ? 'Validation failed — fix errors before launching'
           : hasWarnings
-            ? 'Validation passed with warnings — ads will launch using placement fallbacks'
+            ? `Validation passed with warnings — missing placements will use fallback ${mediaNoun}`
             : 'All creatives passed validation'}
       </div>
 
@@ -66,9 +74,9 @@ export function UploadValidationSummary({ report }: { report: ValidationReport }
         </CardHeader>
         <CardContent>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <SummaryStat label="Square Images" value={summary.square} />
-            <SummaryStat label="Vertical Images" value={summary.vertical} />
-            <SummaryStat label="Horizontal Images" value={summary.horizontal} />
+            <SummaryStat label={`Square ${mediaLabel}`} value={summary.square} />
+            <SummaryStat label={`Vertical ${mediaLabel}`} value={summary.vertical} />
+            <SummaryStat label={`Horizontal ${mediaLabel}`} value={summary.horizontal} />
             <SummaryStat label="Creatives to Generate" value={summary.creativesToGenerate} emphasize />
           </div>
         </CardContent>
@@ -92,8 +100,8 @@ export function UploadValidationSummary({ report }: { report: ValidationReport }
                 <span className="text-muted-foreground">
                   {entry.sourceLabel
                     ? entry.isFallback
-                      ? `← ${entry.sourceLabel} Images (Fallback)`
-                      : `← ${entry.sourceLabel} Images`
+                      ? `← ${entry.sourceLabel} ${mediaLabel} (Fallback)`
+                      : `← ${entry.sourceLabel} ${mediaLabel}`
                     : '← No source available'}
                 </span>
               </div>
@@ -104,7 +112,11 @@ export function UploadValidationSummary({ report }: { report: ValidationReport }
 
       {warnings.length > 0 && (
         <div className="space-y-2">
-          <h3 className="text-sm font-semibold">Warnings</h3>
+          <h3 className="text-sm font-semibold">Warnings (not errors)</h3>
+          <p className="text-xs text-muted-foreground">
+            Your upload is valid. These notes explain placement fallbacks — ads can still proceed when
+            launch is available.
+          </p>
           <div className="max-h-56 space-y-2 overflow-auto">
             {warnings.slice(0, 20).map((w, i) => (
               <WarningCard key={`${w.code}-${w.creativeIndex ?? '*'}-${i}`} warning={w} />
@@ -142,8 +154,8 @@ export function UploadValidationSummary({ report }: { report: ValidationReport }
           </ul>
           {hasWarnings && (
             <p className="pt-1 text-sm">
-              Using fallback images may reduce CTR, creative quality, and Meta optimization performance.
-              Ads will still run successfully.
+              Using fallback {mediaNoun} may reduce CTR, creative quality, and Meta optimization
+              performance. Ads will still run successfully when launch is available.
             </p>
           )}
         </div>

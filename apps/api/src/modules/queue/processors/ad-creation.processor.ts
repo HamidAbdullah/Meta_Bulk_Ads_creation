@@ -6,7 +6,6 @@ import { metaQueueConfig } from '../../../config/meta-queue.config';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { MetaApiService } from '../../meta/meta-api.service';
 import { MetaService } from '../../meta/meta.service';
-import { JobProgressGateway } from '../../websocket/job-progress.gateway';
 import { JobsService } from '../../jobs/jobs.service';
 import { JobCompletionService } from '../job-completion.service';
 import { JobLogService } from '../../jobs/job-log.service';
@@ -24,7 +23,6 @@ export class AdCreationProcessor extends WorkerHost {
     private prisma: PrismaService,
     private metaApi: MetaApiService,
     private metaService: MetaService,
-    private progressGateway: JobProgressGateway,
     private jobsService: JobsService,
     private jobCompletion: JobCompletionService,
     private jobLog: JobLogService,
@@ -87,11 +85,8 @@ export class AdCreationProcessor extends WorkerHost {
       metadata: { creativeGroupId, metaAdId: result.id, durationMs: Date.now() - startedAt },
     });
 
-    const updated = await this.prisma.uploadJob.findUnique({ where: { id: jobId } });
-    if (updated) {
-      this.progressGateway.emitProgress(jobId, this.jobsService.toProgress(updated));
-      await this.jobCompletion.checkCompletion(jobId);
-    }
+    await this.jobsService.emitProgress(jobId);
+    await this.jobCompletion.checkCompletion(jobId);
   }
 
   async onFailed(job: Job<AdCreationPayload>, error: Error) {

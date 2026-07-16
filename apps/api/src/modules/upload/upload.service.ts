@@ -6,9 +6,16 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { JobStatus, PublishStatus } from '@prisma/client';
-import type { ValidationReport, ValidationStatus } from '@bulk-ads/shared';
-import { isValidationLaunchable, parseMetaApiError } from '@bulk-ads/shared';
+import { JobStatus, MediaType, PublishStatus } from '@prisma/client';
+import type { MediaTypeKey, ValidationReport, ValidationStatus } from '@bulk-ads/shared';
+import {
+  MEDIA_TYPES,
+  UPLOAD_LIMITS,
+  formatPerFileSizeError,
+  isValidationLaunchable,
+  parseMetaApiError,
+  resolveUploadRelativePaths,
+} from '@bulk-ads/shared';
 import type { AuthUser } from '../../common/decorators/current-user.decorator';
 import { PrismaService } from '../../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
@@ -58,18 +65,38 @@ export class UploadService {
     relativePaths?: string[],
   ) {
     const job = await this.getJobForOrg(jobId, user.orgId, user.id);
-    await this.prisma.uploadJob.update({
-      where: { id: jobId },
-      data: { status: JobStatus.VALIDATING },
+    const mediaType: MediaTypeKey =
+      job.mediaType === MediaType.VIDEO ? MEDIA_TYPES.VIDEO : MEDIA_TYPES.IMAGE;
+
+    // Apply relative paths before size checks / persistence
+    const resolvedPaths = resolveUploadRelativePaths(files, relativePaths);
+    files.forEach((file, i) => {
+      file.originalname = resolvedPaths[i]!;
     });
 
-    await this.jobLog.log(jobId, 'Validation started', {
-      category: 'validation',
-      metadata: { fileCount: files.length },
-    });
-
+    let storagePath: string | undefined;
     try {
-      const report = await this.validation.validateFromUpload(files, relativePaths);
+      this.assertUploadLimits(files, mediaType);
+
+      await this.prisma.uploadJob.update({
+        where: { id: jobId },
+        data: { status: JobStatus.VALIDATING },
+      });
+
+      await this.jobLog.log(jobId, 'Upload received — saving to disk then validating', {
+        category: 'validation',
+        metadata: { fileCount: files.length, mediaType },
+      });
+
+      // 1) Stream temp files into permanent job storage (no RAM buffering)
+      storagePath = await this.storage.saveJobFolder(jobId, files);
+      // Temp files were renamed/moved — clear paths so cleanup skips missing files
+      files.forEach((f) => {
+        if (f.path) f.path = '';
+      });
+
+      // 2) Validate folder structure / formats from disk
+      const report = await this.validation.validateFromStorage(storagePath, mediaType);
       const objectiveCheck = await this.metaObjectiveService.validateJob(user.orgId, user.id, {
         campaignId: job.campaignId,
         adSetId: job.adSetId,
@@ -77,7 +104,6 @@ export class UploadService {
         destinationUrl: job.destinationUrl,
       });
       const mergedReport = this.mergeObjectiveIntoReport(report, objectiveCheck);
-      const storagePath = await this.storage.saveJobFolder(jobId, files);
       const nextStatus = jobStatusFromReport(mergedReport);
       const launchable = isValidationLaunchable(mergedReport);
 
@@ -97,7 +123,7 @@ export class UploadService {
       });
 
       if (launchable) {
-        await this.persistCreativeGroups(jobId, user.orgId, storagePath);
+        await this.persistCreativeGroups(jobId, user.orgId, storagePath, mediaType);
       }
 
       await this.jobLog.log(
@@ -123,12 +149,37 @@ export class UploadService {
       return { jobId, report: mergedReport, storagePath };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      if (storagePath) {
+        await this.storage.deleteJobStorage(storagePath).catch(() => undefined);
+      }
       await this.prisma.uploadJob.update({
         where: { id: jobId },
         data: { status: JobStatus.VALIDATION_FAILED, lastError: message },
       });
       await this.jobLog.log(jobId, message, { category: 'validation', level: 'ERROR' });
       throw error;
+    } finally {
+      await this.storage.cleanupTempFiles(files);
+    }
+  }
+
+  private assertUploadLimits(files: Express.Multer.File[], mediaType: MediaTypeKey): void {
+    const limits =
+      mediaType === MEDIA_TYPES.VIDEO ? UPLOAD_LIMITS.VIDEO : UPLOAD_LIMITS.IMAGE;
+
+    if (files.length > limits.maxFiles) {
+      throw new BadRequestException(
+        `Too many files. Maximum is ${limits.maxFiles.toLocaleString()} ${
+          mediaType === MEDIA_TYPES.VIDEO ? 'videos' : 'images'
+        } per upload.`,
+      );
+    }
+
+    for (const file of files) {
+      const size = file.size ?? 0;
+      if (size > limits.maxFileBytes) {
+        throw new BadRequestException(formatPerFileSizeError(file.originalname, mediaType));
+      }
     }
   }
 
@@ -319,8 +370,13 @@ export class UploadService {
    * Persist creative groups with all three placement Asset rows resolved via fallbacks.
    * Asset.type is the Meta placement slot; localPath points at the source file on disk.
    */
-  private async persistCreativeGroups(jobId: string, organizationId: string, storagePath: string) {
-    const groups = await this.validation.getGroupedCreativesFromStorage(storagePath);
+  private async persistCreativeGroups(
+    jobId: string,
+    organizationId: string,
+    storagePath: string,
+    mediaType: typeof MEDIA_TYPES.IMAGE | typeof MEDIA_TYPES.VIDEO = MEDIA_TYPES.IMAGE,
+  ) {
+    const groups = await this.validation.getGroupedCreativesFromStorage(storagePath, mediaType);
 
     await this.prisma.creativeGroup.deleteMany({ where: { uploadJobId: jobId } });
 
