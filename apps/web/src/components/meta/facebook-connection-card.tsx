@@ -54,7 +54,10 @@ export function FacebookConnectionCard({ connection, compact }: FacebookConnecti
       }
       if (!isFirebaseConfigured()) throw new Error('Firebase is not configured');
       // Must clear Firebase session first — otherwise popup often closes with a blank `{}` error.
-      const fb = await signInWithFacebookPopup(true, { clearExistingSession: true });
+      const fb = await signInWithFacebookPopup(true, {
+        clearExistingSession: true,
+        businessAuthorization: true,
+      });
       return authenticateWithBackend(fb, authToken);
     },
     onSuccess: (session) => {

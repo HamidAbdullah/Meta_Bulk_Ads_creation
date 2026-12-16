@@ -36,8 +36,8 @@ import {
   logFacebookAuthStep,
 } from './facebook-auth.logging';
 
-/** Must match FIREBASE_FACEBOOK_OAUTH_SCOPES in apps/web/src/lib/firebase/oauth-config.ts */
-const FIREBASE_LOGIN_SCOPES = META_FACEBOOK_POPUP_SCOPES;
+/** Identity login is intentionally separate from business asset authorization. */
+const FIREBASE_LOGIN_SCOPES = ['public_profile', 'email'] as const;
 
 export interface FacebookAuthAdAccountSummary {
   id: string;
@@ -177,7 +177,7 @@ export class FacebookAuthService {
       firebaseProjectId: projectId,
       callbackUrl,
       requestedScopes: [...FIREBASE_LOGIN_SCOPES],
-      futureMarketingScopes: [...FIREBASE_LOGIN_SCOPES],
+      futureMarketingScopes: [...META_FACEBOOK_POPUP_SCOPES],
       authorizedDomains,
       metaAppDomainsRequired,
       frontendUrl,

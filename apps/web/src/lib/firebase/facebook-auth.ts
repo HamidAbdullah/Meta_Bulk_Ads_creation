@@ -12,6 +12,7 @@ import { extractInvalidScopes } from './facebook-auth-errors.util';
 import { formatAuthErrorForLog, normalizeAuthError } from './auth-error.util';
 import {
   FIREBASE_FACEBOOK_OAUTH_SCOPES,
+  FIREBASE_FACEBOOK_BUSINESS_SCOPES,
   getEffectiveOAuthScopes,
   getFacebookLoginConfigId,
   logOAuthPreflight,
@@ -31,31 +32,31 @@ const LOG_PREFIX = '[Facebook Auth]';
 const isDev = process.env.NODE_ENV === 'development';
 
 /**
- * Facebook Login for Business: use config_id from Meta dashboard OR business scopes.
- *
- * auth_type: 'rerequest' — forces Facebook to show the permission dialog again
- * even if the user previously declined some permissions. Without this,
- * Facebook silently skips declined scopes
- * and the token comes back missing them with no error shown to the user.
- *
- * @see https://developers.facebook.com/docs/facebook-login/facebook-login-for-business/
+ * Authenticate the Facebook identity only. Business permissions belong to the
+ * separate Meta asset authorization step after the user reaches the dashboard.
  */
-function buildFacebookProvider(forceRerequest = false): FacebookAuthProvider {
+function buildFacebookProvider(
+  forceRerequest = false,
+  businessAuthorization = false,
+): FacebookAuthProvider {
   const provider = new FacebookAuthProvider();
-  const configId = getFacebookLoginConfigId();
 
-  if (configId) {
-    provider.setCustomParameters({
-      config_id: configId,
-      // rerequest still needed even with config_id to re-show declined permissions
-      ...(forceRerequest && { auth_type: 'rerequest' }),
-    });
-  } else {
-    // Always use rerequest so previously-declined scopes are shown again
-    provider.setCustomParameters({ auth_type: 'rerequest' });
-    for (const scope of FIREBASE_FACEBOOK_OAUTH_SCOPES) {
-      provider.addScope(scope);
+  if (businessAuthorization) {
+    const configId = getFacebookLoginConfigId();
+    if (configId) {
+      provider.setCustomParameters({
+        config_id: configId,
+        ...(forceRerequest && { auth_type: 'rerequest' }),
+      });
+    } else {
+      provider.setCustomParameters({ auth_type: 'rerequest' });
+      for (const scope of FIREBASE_FACEBOOK_BUSINESS_SCOPES) provider.addScope(scope);
     }
+  } else {
+    // Keep the identity popup independent of Login for Business configuration.
+    // `email` is the only extra identity scope; public_profile is provided by
+    // Facebook Login by default.
+    provider.addScope(FIREBASE_FACEBOOK_OAUTH_SCOPES[1]);
   }
 
   return provider;
@@ -94,10 +95,10 @@ export class FacebookAuthError extends Error {
  */
 export async function signInWithFacebookPopup(
   rerequest = true,
-  options?: { clearExistingSession?: boolean },
+  options?: { clearExistingSession?: boolean; businessAuthorization?: boolean },
 ): Promise<FacebookSignInResult> {
   const auth = getFirebaseAuth();
-  const provider = buildFacebookProvider(rerequest);
+  const provider = buildFacebookProvider(rerequest, options?.businessAuthorization ?? false);
 
   if (typeof window !== 'undefined') {
     const { protocol, hostname } = window.location;

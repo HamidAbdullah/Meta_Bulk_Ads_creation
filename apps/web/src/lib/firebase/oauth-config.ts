@@ -3,22 +3,14 @@ import { META_FACEBOOK_POPUP_SCOPES } from '@bulk-ads/shared';
 import { firebaseConfig, isFirebaseConfigured } from "./config";
 
 /**
- * Facebook Login for Business scopes — requested on every login popup.
- * Canonical popup list lives in @bulk-ads/shared (META_FACEBOOK_POPUP_SCOPES).
- *
- * pages_show_list — list Facebook Pages via /me/accounts
- * pages_read_engagement — Meta dependency for ads_management; Page/IG linkage
- * read_insights — Page Insights on dashboard (GET /{page-id}/insights)
- * business_management — /me/businesses, owned/client ad accounts
- * ads_read — /me/adaccounts and read-only Marketing API
- * ads_management — create campaigns, ad sets, ads, creatives
- *
- * instagram_basic is validated after login but not requested here (often breaks popup).
- *
- * Also add these permissions in Meta App Dashboard → Facebook Login, and in
- * Login for Business config when using NEXT_PUBLIC_FACEBOOK_LOGIN_CONFIG_ID.
+ * Initial authentication intentionally requests identity scopes only. Business
+ * asset permissions are requested by the separate Meta connection flow after
+ * sign-in; requesting them here makes the Firebase popup depend on Meta app
+ * review/configuration and can cause Meta to close the popup before Firebase
+ * receives a result.
  */
-export const FIREBASE_FACEBOOK_OAUTH_SCOPES = [...META_FACEBOOK_POPUP_SCOPES] as const;
+export const FIREBASE_FACEBOOK_OAUTH_SCOPES = ['public_profile', 'email'] as const;
+export const FIREBASE_FACEBOOK_BUSINESS_SCOPES = [...META_FACEBOOK_POPUP_SCOPES] as const;
 
 export function getFirebaseOAuthRedirectUri(): string {
   const override = process.env.NEXT_PUBLIC_FIREBASE_AUTH_REDIRECT_URI?.trim();
@@ -60,7 +52,8 @@ export function logOAuthPreflight(provider: FacebookAuthProvider): void {
     firebaseConfigured: isFirebaseConfigured(),
     firebaseProjectId: firebaseConfig.projectId ?? "(missing)",
     facebookAppId: metaAppId,
-    facebookLoginConfigId: configId ?? "(scopes mode)",
+    facebookLoginConfigId: configId ?? "(business connection only)",
+    flow: 'identity-only',
     requestedScopes: getEffectiveOAuthScopes(provider),
     oauthRedirectUri: getFirebaseOAuthRedirectUri(),
   });
