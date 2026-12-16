@@ -9,7 +9,12 @@ import { isValidUrl, normalizeUrl } from '@/lib/url';
 import { useAuthStore } from '@/stores/auth-store';
 import { useMetaStore } from '@/stores/meta-store';
 import { isMetaAccountDbId } from '@/lib/meta-account-id';
-import { useWizardStore, WIZARD_MAX_STEP } from '@/stores/wizard-store';
+import {
+  useWizardStore,
+  waitForWizardHydration,
+  shouldResumeWizardJob,
+  WIZARD_MAX_STEP,
+} from '@/stores/wizard-store';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -17,10 +22,16 @@ import { CtaPicker } from '@/components/ads/cta-picker';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
 import type { ValidationReport } from '@bulk-ads/shared';
-import { REQUIRED_FOLDERS, isMessagingTargeting, validateWebsiteTrafficAdCompatibility } from '@bulk-ads/shared';
+import { isMessagingTargeting, validateWebsiteTrafficAdCompatibility } from '@bulk-ads/shared';
 import { MetaLaunchAssetValidationCard } from '@/components/meta/meta-launch-asset-validation-card';
+import { UploadValidationSummary } from '@/components/upload/upload-validation-summary';
 import type { MetaLaunchAssetValidation } from '@/lib/meta-launch-validation-types';
 import { ApiError } from '@/lib/api';
+import { queryKeys } from '@/lib/query-keys';
+import { CREDIT_COSTS, publishCreditCost } from '@bulk-ads/shared';
+import { ConfirmCreditDialog, InsufficientCreditsModal } from '@/components/credits/credit-dialogs';
+import { CreditCostBadge } from '@/components/credits/credit-cost-badge';
+import { useCreditsWallet, useInvalidateCredits, formatCredits } from '@/hooks/use-credits';
 
 const STEPS = [
   'Media Type',
@@ -29,8 +40,6 @@ const STEPS = [
   'Ad Set',
   'Ad Content',
   'Upload Folder',
-  'Validation',
-  'Review',
   'Launch',
 ];
 
@@ -52,13 +61,79 @@ function UploadJobWizard() {
   const filterAccountId = useMetaStore((s) => s.filterAccountId);
   const qc = useQueryClient();
   const w = useWizardStore();
+  const [entryReady, setEntryReady] = useState(false);
+  const [resumedJobStatus, setResumedJobStatus] = useState<string | null>(null);
+
+  // Bulk upload entry: resume only failed / in-progress jobs; otherwise Create New.
+  useEffect(() => {
+    let cancelled = false;
+
+    async function resolveEntry() {
+      await waitForWizardHydration();
+      if (cancelled) return;
+
+      if (searchParams.get('fresh') === '1') {
+        useWizardStore.getState().reset();
+        setResumedJobStatus(null);
+        setEntryReady(true);
+        router.replace('/upload-job');
+        return;
+      }
+
+      const state = useWizardStore.getState();
+
+      if (!token) {
+        setEntryReady(true);
+        return;
+      }
+
+      if (!state.jobId) {
+        // Leftover launch/upload local state without a job → Create New
+        if (state.validationReport || state.step >= 6) {
+          useWizardStore.getState().reset();
+        }
+        setResumedJobStatus(null);
+        setEntryReady(true);
+        return;
+      }
+
+      try {
+        const job = await api.get<{ id: string; status: string; validationReport?: unknown }>(
+          `/jobs/${state.jobId}`,
+          token,
+        );
+        if (cancelled) return;
+
+        const hasReport = Boolean(job.validationReport ?? state.validationReport);
+        if (shouldResumeWizardJob(job.status, hasReport)) {
+          setResumedJobStatus(job.status);
+          if (job.validationReport && !state.validationReport) {
+            useWizardStore.getState().setField('validationReport', job.validationReport);
+          }
+        } else {
+          useWizardStore.getState().reset();
+          setResumedJobStatus(null);
+        }
+      } catch {
+        if (cancelled) return;
+        useWizardStore.getState().reset();
+        setResumedJobStatus(null);
+      }
+
+      setEntryReady(true);
+    }
+
+    void resolveEntry();
+    return () => {
+      cancelled = true;
+    };
+  }, [token, searchParams, router]);
 
   useEffect(() => {
-    if (searchParams.get('fresh') === '1') {
-      useWizardStore.getState().reset();
-      router.replace('/upload-job');
+    if (w.step > WIZARD_MAX_STEP) {
+      useWizardStore.getState().setField('step', WIZARD_MAX_STEP);
     }
-  }, [searchParams, router]);
+  }, [w.step]);
 
   useEffect(() => {
     if (!w.jobId || !token) return;
@@ -74,7 +149,13 @@ function UploadJobWizard() {
   }, [w.jobId, w.step, w.metaAccountId, w.campaignId, w.adSetId, w.name, w.publishStatus, token]);
   const [files, setFiles] = useState<FileList | null>(null);
   const [formError, setFormError] = useState('');
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const uploadAbortRef = useRef<AbortController | null>(null);
   const [launchAssetError, setLaunchAssetError] = useState<MetaLaunchAssetValidation | null>(null);
+  const [confirmLaunchOpen, setConfirmLaunchOpen] = useState(false);
+  const [insufficientOpen, setInsufficientOpen] = useState(false);
+  const creditsWallet = useCreditsWallet();
+  const invalidateCredits = useInvalidateCredits();
   const [syncError, setSyncError] = useState('');
   const autoSyncedCampaignsFor = useRef<string | null>(null);
   const autoSyncedAdSetsFor = useRef<string | null>(null);
@@ -141,14 +222,6 @@ function UploadJobWizard() {
   });
 
   useEffect(() => {
-    if (launchAssetValidation) {
-      console.log('[validate-launch-assets]', {
-        valid: launchAssetValidation.valid,
-        placementMode: launchAssetValidation.placementMode,
-        requiresInstagram: launchAssetValidation.requiresInstagram,
-        code: launchAssetValidation.valid === false ? launchAssetValidation.code : undefined,
-      });
-    }
     if (launchAssetValidation && !launchAssetValidation.valid) {
       setLaunchAssetError(launchAssetValidation);
     } else if (launchAssetValidation?.valid) {
@@ -158,26 +231,13 @@ function UploadJobWizard() {
 
   const assetsReadyForLaunch = launchAssetValidation?.valid === true;
 
-  const { data: metaStatus } = useQuery({
-    queryKey: ['meta-status'],
-    queryFn: () =>
-      api.get<{
-        instagram: {
-          ready: boolean;
-          instagramUserId: string | null;
-          instagramUsername?: string;
-          message?: string;
-        };
-      }>('/meta/status', token),
-    enabled: w.step >= 2 && !!token,
-  });
-
   const syncCampaigns = useMutation({
     mutationFn: () =>
       api.post(`/meta/accounts/${w.metaAccountId}/sync-campaigns`, undefined, token),
     onSuccess: () => {
       setSyncError('');
-      qc.invalidateQueries({ queryKey: ['campaigns', w.metaAccountId] });
+      qc.invalidateQueries({ queryKey: queryKeys.metaAccountCampaigns(w.metaAccountId) });
+      qc.invalidateQueries({ queryKey: ['campaigns'] });
     },
     onError: (e: Error) => setSyncError(e.message),
   });
@@ -187,7 +247,7 @@ function UploadJobWizard() {
     isFetched: campaignsFetched,
     isLoading: campaignsLoading,
   } = useQuery({
-    queryKey: ['campaigns', w.metaAccountId],
+    queryKey: queryKeys.metaAccountCampaigns(w.metaAccountId),
     queryFn: () =>
       api.get<{ id: string; name: string; objective?: string | null }[]>(
         `/meta/accounts/${w.metaAccountId}/campaigns`,
@@ -214,7 +274,7 @@ function UploadJobWizard() {
       autoSyncedCampaignsFor.current = w.metaAccountId;
       syncCampaigns.mutate();
     }
-  }, [w.step, w.metaAccountId, campaignsFetched, campaigns?.length, syncCampaigns.isPending]);
+  }, [w.step, w.metaAccountId, campaignsFetched, campaigns?.length, syncCampaigns.isPending, syncCampaigns]);
 
   const syncAdSets = useMutation({
     mutationFn: () =>
@@ -229,7 +289,6 @@ function UploadJobWizard() {
   const {
     data: adSets,
     isFetched: adSetsFetched,
-    isLoading: adSetsLoading,
   } = useQuery({
     queryKey: ['ad-sets', w.campaignId],
     queryFn: () =>
@@ -262,7 +321,7 @@ function UploadJobWizard() {
       autoSyncedAdSetsFor.current = w.campaignId;
       syncAdSets.mutate();
     }
-  }, [w.step, w.campaignId, adSetsFetched, adSets?.length, syncAdSets.isPending]);
+  }, [w.step, w.campaignId, adSetsFetched, adSets?.length, syncAdSets.isPending, syncAdSets]);
 
   const selectedCampaign = campaigns?.find((c) => c.id === w.campaignId);
   const selectedAdSet = adSets?.find((a) => a.id === w.adSetId);
@@ -334,6 +393,24 @@ function UploadJobWizard() {
   const validate = useMutation({
     mutationFn: async () => {
       if (!files?.length || !w.jobId) throw new Error('Missing files or job');
+
+      const isVideo = w.mediaType === 'VIDEO';
+      const maxFileBytes = isVideo ? 2 * 1024 * 1024 * 1024 : 100 * 1024 * 1024;
+      const maxFiles = isVideo ? 10_000 : 50_000;
+      const capLabel = isVideo ? '2 GB' : '100 MB';
+      const noun = isVideo ? 'Video' : 'Image';
+
+      if (files.length > maxFiles) {
+        throw new Error(
+          `Too many files. Maximum is ${maxFiles.toLocaleString()} ${noun.toLowerCase()}s per upload.`,
+        );
+      }
+      for (const f of Array.from(files)) {
+        if (f.size > maxFileBytes) {
+          throw new Error(`${noun} exceeds maximum size (${capLabel}): ${f.name}`);
+        }
+      }
+
       const fd = new FormData();
       Array.from(files).forEach((f) => {
         const relativePath =
@@ -341,25 +418,51 @@ function UploadJobWizard() {
         fd.append('files', f);
         fd.append('relativePaths', relativePath);
       });
-      return api.upload<{ jobId: string; report: ValidationReport; storagePath: string }>(
+      uploadAbortRef.current?.abort();
+      const controller = new AbortController();
+      uploadAbortRef.current = controller;
+      setUploadProgress(0);
+      return api.uploadWithProgress<{ jobId: string; report: ValidationReport; storagePath: string }>(
         `/upload/jobs/${w.jobId}/validate`,
         fd,
         token,
+        {
+          onProgress: setUploadProgress,
+          signal: controller.signal,
+          mediaType: w.mediaType,
+        },
       );
     },
     onSuccess: (res) => {
       setFormError('');
+      setUploadProgress(100);
+      uploadAbortRef.current = null;
       w.setField('validationReport', res.report);
       w.nextStep();
     },
-    onError: (e: Error) => setFormError(e.message),
+    onError: (e: Error) => {
+      uploadAbortRef.current = null;
+      setUploadProgress(0);
+      if (e.message !== 'Upload cancelled') {
+        setFormError(e.message);
+      }
+    },
   });
 
   const launch = useMutation({
     mutationFn: () =>
       api.post(`/upload/jobs/${w.jobId}/launch`, { publishStatus: w.publishStatus }, token),
-    onSuccess: () => router.push(`/jobs/${w.jobId}`),
+    onSuccess: () => {
+      invalidateCredits();
+      const id = useWizardStore.getState().jobId;
+      useWizardStore.getState().reset();
+      setResumedJobStatus(null);
+      router.push(`/jobs/${id}`);
+    },
     onError: (e: Error) => {
+      if (/Insufficient credits/i.test(e.message)) {
+        setInsufficientOpen(true);
+      }
       if (e instanceof ApiError && e.details && typeof e.details === 'object') {
         const details = e.details as MetaLaunchAssetValidation;
         if (details.valid === false) {
@@ -374,9 +477,43 @@ function UploadJobWizard() {
 
   const report = w.validationReport as ValidationReport | null;
 
+  if (!entryReady) {
+    return (
+      <div className="max-w-3xl space-y-6">
+        <h1 className="text-3xl font-bold">Bulk Upload Wizard</h1>
+        <p className="text-sm text-muted-foreground">Loading wizard…</p>
+      </div>
+    );
+  }
+
   return (
     <div className="max-w-3xl space-y-6">
-      <h1 className="text-3xl font-bold">Bulk Upload Wizard</h1>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <h1 className="text-3xl font-bold">Bulk Upload Wizard</h1>
+        {(w.jobId || w.step > 1) && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              useWizardStore.getState().reset();
+              setResumedJobStatus(null);
+              setFiles(null);
+              setFormError('');
+              setLaunchAssetError(null);
+              router.replace('/upload-job?fresh=1');
+            }}
+          >
+            Start new upload
+          </Button>
+        )}
+      </div>
+      {resumedJobStatus && (
+        <p className="text-sm text-muted-foreground rounded-lg border bg-muted/30 px-3 py-2">
+          Resuming job ({resumedJobStatus.replace(/_/g, ' ').toLowerCase()}). Use{' '}
+          <strong>Start new upload</strong> to discard and create a new bulk upload.
+        </p>
+      )}
       <div className="flex gap-2 text-xs">
         {STEPS.map((s, i) => (
           <span key={s} className={i + 1 <= w.step ? 'text-primary font-medium' : 'text-muted-foreground'}>
@@ -403,21 +540,25 @@ function UploadJobWizard() {
               >
                 <p className="font-medium">Image Ads</p>
                 <p className="text-sm text-muted-foreground mt-1">
-                  Upload 1080X1080, 1080X1920, and 1200X628 folders per creative index.
+                  Upload Square, Vertical, and/or Horizontal placement folders. Missing placements
+                  are filled automatically with smart fallbacks.
                 </p>
               </button>
               <button
                 type="button"
-                disabled
-                className="rounded-lg border border-dashed p-4 text-left opacity-60 cursor-not-allowed"
+                onClick={() => w.setField('mediaType', 'VIDEO')}
+                className={`rounded-lg border p-4 text-left transition-colors ${
+                  w.mediaType === 'VIDEO' ? 'border-primary bg-primary/5' : 'border-border'
+                }`}
               >
                 <p className="font-medium">Video Ads</p>
-                <p className="text-sm text-muted-foreground mt-1">Coming soon</p>
+                <p className="text-sm text-muted-foreground mt-1">
+                  Same folder structure as images (square / vertical / horizontal or size names).
+                  Videos upload to Meta Advideos and launch with placement Asset Feed Spec.
+                </p>
               </button>
             </div>
-            <Button onClick={w.nextStep} disabled={w.mediaType !== 'IMAGE'}>
-              Next
-            </Button>
+            <Button onClick={w.nextStep}>Next</Button>
           </CardContent>
         </Card>
       )}
@@ -449,45 +590,11 @@ function UploadJobWizard() {
                 ))}
               </select>
             </div>
-            {launchAssetValidation && !launchAssetValidation.requiresInstagram && (
-              <p className="text-sm text-muted-foreground rounded-md border bg-muted/30 px-3 py-2">
-                Instagram validation skipped because placement mode is Facebook Only.
-              </p>
-            )}
-            {launchAssetValidation?.requiresInstagram &&
-              metaStatus &&
-              !metaStatus.instagram.ready &&
-              !launchAssetValidationLoading &&
-              !assetsReadyForLaunch && (
-              <div className="rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
-                <p className="font-medium text-amber-700">Instagram account required</p>
-                <p className="text-muted-foreground mt-1">
-                  {metaStatus.instagram.message ??
-                    'Link an Instagram Business account to your Facebook Page, or set META_CREATIVE_PLACEMENT_MODE=facebook_only in apps/api/.env'}
-                </p>
-              </div>
-            )}
-            {launchAssetValidation && !launchAssetValidation.requiresInstagram && assetsReadyForLaunch && (
-              <p className="text-sm text-green-600">
-                Facebook-only mode — Page and ad account are ready. Instagram is not required.
-              </p>
-            )}
             <MetaLaunchAssetValidationCard
+              compact
               validation={launchAssetError ?? launchAssetValidation ?? null}
               loading={launchAssetValidationLoading && !!w.metaAccountId}
             />
-            {launchAssetValidation?.requiresInstagram &&
-              metaStatus?.instagram.ready &&
-              assetsReadyForLaunch && (
-              <p className="text-sm text-green-600">
-                Instagram ready
-                {metaStatus.instagram.instagramUsername
-                  ? `: @${metaStatus.instagram.instagramUsername}`
-                  : metaStatus.instagram.instagramUserId
-                    ? ` (ID: ${metaStatus.instagram.instagramUserId})`
-                    : ''}
-              </p>
-            )}
             <div className="flex gap-2">
               <Button variant="outline" onClick={w.prevStep}>Back</Button>
               <Button
@@ -728,17 +835,45 @@ function UploadJobWizard() {
           <CardHeader><CardTitle>Step 6: Upload Creative Folder</CardTitle></CardHeader>
           <CardContent className="space-y-4">
             <p className="text-sm text-muted-foreground">
-              Select your <strong>main folder</strong> (e.g. Casuals). Inside it, include three subfolders that
-              define placement type — any image size is accepted:
+              Select your <strong>main folder</strong> (e.g. Casuals). Include any combination of
+              placement subfolders — use <strong>size</strong> names or <strong>placement</strong> names
+              (same for images and videos). Missing placements use smart fallbacks:
             </p>
             <ul className="text-sm text-muted-foreground list-disc pl-5 space-y-1">
-              <li><code className="text-xs">1080X1080</code> — Square creative</li>
-              <li><code className="text-xs">1080X1920</code> — Story / Reel creative</li>
-              <li><code className="text-xs">1200X628</code> — Landscape creative</li>
+              <li>
+                Square — <code className="text-xs">1080X1080</code> or <code className="text-xs">square</code>
+              </li>
+              <li>
+                Vertical — <code className="text-xs">1080X1920</code>,{' '}
+                <code className="text-xs">vertical</code>, or <code className="text-xs">story</code>
+              </li>
+              <li>
+                Horizontal — <code className="text-xs">1200X628</code>,{' '}
+                <code className="text-xs">horizontal</code>, or <code className="text-xs">landscape</code>
+              </li>
             </ul>
+            <div className="rounded-lg border border-sky-300/80 bg-sky-50 px-3 py-2 text-sm text-sky-950 dark:border-sky-700/50 dark:bg-sky-950/40 dark:text-sky-100">
+              <p className="font-medium">Recommended</p>
+              <p className="mt-0.5">
+                Upload all three placement types for best Meta performance. Single-folder and
+                two-folder uploads are fully supported.
+              </p>
+            </div>
             <p className="text-sm text-muted-foreground">
-              Matching indexes across all three folders: <code className="text-xs">001.jpg</code>,{' '}
-              <code className="text-xs">002.jpg</code>… (case-insensitive folder names like 1080x1080 work).
+              {w.mediaType === 'VIDEO' ? (
+                <>
+                  Name videos by index: <code className="text-xs">001.mp4</code> or{' '}
+                  <code className="text-xs">1080x1080 01.mp4</code>… Accepted: .mp4, .mov, .webm.
+                </>
+              ) : (
+                <>
+                  Name images by index: <code className="text-xs">001.jpg</code> or{' '}
+                  <code className="text-xs">1080x1080 01.jpg</code>… Accepted: .jpg, .jpeg, .png,
+                  .webp.
+                </>
+              )}{' '}
+              Folder names are case-insensitive. Creatives are built from all indexes found — never
+              discarded when a placement is missing.
             </p>
             <input
               type="file"
@@ -747,13 +882,46 @@ function UploadJobWizard() {
               multiple
               onChange={(e) => setFiles(e.target.files)}
             />
-            {files && <p className="text-sm">{files.length} files selected</p>}
+            {files && (
+              <p className="text-sm">
+                {files.length.toLocaleString()} files selected
+                {w.mediaType === 'VIDEO'
+                  ? ' (max 2 GB each, up to 10,000 files)'
+                  : ' (max 100 MB each, up to 50,000 files)'}
+              </p>
+            )}
+            {validate.isPending && (
+              <div className="space-y-2">
+                <Progress value={uploadProgress} />
+                <p className="text-sm font-medium">
+                  {uploadProgress >= 100
+                    ? 'Completed'
+                    : uploadProgress > 0
+                      ? `Uploading… ${uploadProgress}%`
+                      : 'Uploading…'}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Files stream to disk on the server. Validation runs after the upload finishes.
+                </p>
+              </div>
+            )}
             {formError && <p className="text-sm text-destructive">{formError}</p>}
             <div className="flex gap-2">
-              <Button variant="outline" onClick={w.prevStep}>Back</Button>
-              <Button onClick={() => validate.mutate()} disabled={!files?.length || validate.isPending}>
-                {validate.isPending ? 'Validating...' : 'Validate'}
+              <Button variant="outline" onClick={w.prevStep} disabled={validate.isPending}>
+                Back
               </Button>
+              {validate.isPending ? (
+                <Button
+                  variant="destructive"
+                  onClick={() => uploadAbortRef.current?.abort()}
+                >
+                  Cancel upload
+                </Button>
+              ) : (
+                <Button onClick={() => validate.mutate()} disabled={!files?.length}>
+                  Upload & Validate
+                </Button>
+              )}
             </div>
           </CardContent>
         </Card>
@@ -762,110 +930,57 @@ function UploadJobWizard() {
       {w.step === 7 && report && (
         <Card>
           <CardHeader>
-            <CardTitle>Step 7: Validation Report</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-2 max-h-96 overflow-auto">
-            <p className={report.valid ? 'text-green-600 font-medium' : 'text-destructive font-medium'}>
-              {report.valid ? 'All creatives valid' : 'Validation failed — fix issues before launch'}
-            </p>
-            {report.objectiveMessage && (
-              <p className="text-sm text-destructive font-medium">{report.objectiveMessage}</p>
-            )}
-            <p className="text-sm">Total: {report.totalCreatives} | Valid: {report.validCount} | Invalid: {report.invalidCount}</p>
-            {report.issues.length > 0 && (
-              <div className="text-sm space-y-1 border rounded-md p-3 bg-muted/30">
-                {report.issues.slice(0, 20).map((issue, i) => (
-                  <p key={`${issue.code}-${issue.creativeIndex}-${i}`} className="text-destructive">
-                    {issue.message}
-                  </p>
-                ))}
-                {report.issues.length > 20 && (
-                  <p className="text-xs text-muted-foreground">...and {report.issues.length - 20} more issues</p>
-                )}
-              </div>
-            )}
-            {report.creatives.slice(0, 100).map((c) => (
-              <div key={c.index} className="text-sm border-b py-1">
-                {c.valid ? '✓' : '✗'} Creative {c.index}
-                {c.issues.length > 0 && <span className="text-destructive ml-2">{c.issues.join(', ')}</span>}
-              </div>
-            ))}
-            {report.creatives.length > 100 && <p className="text-xs text-muted-foreground">...and {report.creatives.length - 100} more</p>}
-            <div className="flex gap-2 pt-4">
-              <Button variant="outline" onClick={w.prevStep}>Back</Button>
-              <Button onClick={w.nextStep} disabled={!report.valid}>Next</Button>
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {w.step === 8 && report && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Step 8: Review &amp; confirm</CardTitle>
+            <CardTitle>Step 7: Launch bulk upload</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="grid sm:grid-cols-2 gap-4 text-sm">
-              <div className="rounded-lg border p-4 space-y-2 bg-muted/20">
-                <p className="font-semibold">Campaign</p>
-                <p>{selectedCampaign?.name ?? '—'}</p>
-                <p className="text-muted-foreground text-xs">Objective: {selectedCampaign?.objective ?? '—'}</p>
+              <div className="rounded-lg border p-3 bg-muted/20">
+                <p className="text-xs text-muted-foreground">Campaign</p>
+                <p className="font-medium">{selectedCampaign?.name ?? '—'}</p>
               </div>
-              <div className="rounded-lg border p-4 space-y-2 bg-muted/20">
-                <p className="font-semibold">Ad set</p>
-                <p>{selectedAdSet?.name ?? adSets?.find((a) => a.id === w.adSetId)?.name ?? '—'}</p>
-                {selectedAdSet?.optimizationGoal && (
-                  <p className="text-muted-foreground text-xs">
-                    Optimization: {selectedAdSet.optimizationGoal}
-                    {selectedAdSet.destinationType ? ` · ${selectedAdSet.destinationType}` : ''}
-                  </p>
-                )}
+              <div className="rounded-lg border p-3 bg-muted/20">
+                <p className="text-xs text-muted-foreground">Ad set</p>
+                <p className="font-medium">
+                  {selectedAdSet?.name ?? adSets?.find((a) => a.id === w.adSetId)?.name ?? '—'}
+                </p>
               </div>
             </div>
-            <div className="rounded-lg border p-4 space-y-2 text-sm bg-muted/20">
-              <p className="font-semibold">Ads summary</p>
-              <p>Creative count: <strong>{report.totalCreatives}</strong></p>
-              <p>Estimated ads: <strong>{report.validCount}</strong></p>
-              <p>Destination: <strong>{w.destinationUrl}</strong></p>
-              <p>CTA: <strong>{w.cta}</strong></p>
-              <p>Publish mode: <strong>{w.publishStatus === 'PUBLISH' ? 'Publish live' : 'Save as draft'}</strong></p>
-            </div>
-            <div className="rounded-lg border p-4 text-sm">
-              <p className="font-semibold mb-2">Validation report</p>
-              <p className={report.valid ? 'text-green-600' : 'text-destructive'}>
-                {report.valid ? 'All checks passed' : 'Fix validation issues before launch'}
-              </p>
-              {report.objectiveMessage && (
-                <p className="text-destructive mt-2">{report.objectiveMessage}</p>
-              )}
-            </div>
-            <MetaLaunchAssetValidationCard
-              validation={launchAssetError ?? launchAssetValidation ?? null}
-              loading={launchAssetValidationLoading}
-              className="mt-2"
-            />
-            <p className="text-xs text-muted-foreground">
-              By launching, you confirm this bulk upload will create ads on Meta using the settings above.
-            </p>
-            <div className="flex gap-2">
-              <Button variant="outline" onClick={w.prevStep}>Back</Button>
-              <Button
-                onClick={w.nextStep}
-                disabled={!report.valid || launchAssetValidationLoading || !assetsReadyForLaunch}
-              >
-                Confirm &amp; continue
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
-      )}
 
-      {w.step === 9 && (
-        <Card>
-          <CardHeader><CardTitle>Step 9: Launch upload</CardTitle></CardHeader>
-          <CardContent className="space-y-4">
-            <p>Ready to process {report?.totalCreatives ?? 0} creatives.</p>
+            <UploadValidationSummary report={report} mediaType={w.mediaType} />
+
+            {(() => {
+              const count = report.totalCreatives ?? 0;
+              const unit =
+                w.mediaType === 'VIDEO' ? CREDIT_COSTS.videoAd : CREDIT_COSTS.imageAd;
+              const estimated = count * unit;
+              return (
+                <div className="rounded-lg border p-3 text-sm space-y-2 bg-[#1877F2]/5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium">Estimated credit cost</span>
+                    <CreditCostBadge
+                      costKey={w.mediaType === 'VIDEO' ? 'videoAd' : 'imageAd'}
+                      amount={estimated}
+                    />
+                  </div>
+                  <p className="text-muted-foreground text-xs">
+                    {count} {w.mediaType === 'VIDEO' ? 'video' : 'image'} creatives × {unit} credits
+                    {creditsWallet.data
+                      ? ` · available ${formatCredits(creditsWallet.data.available)}`
+                      : ''}
+                  </p>
+                </div>
+              );
+            })()}
+
+            <div className="rounded-lg border p-3 text-sm bg-muted/20 space-y-1">
+              <p>
+                <span className="text-muted-foreground">Publish:</span>{' '}
+                <strong>{w.publishStatus === 'PUBLISH' ? 'Live' : 'Draft'}</strong>
+              </p>
+            </div>
+
             <MetaLaunchAssetValidationCard
+              compact
               validation={launchAssetError ?? launchAssetValidation ?? null}
               loading={launchAssetValidationLoading}
             />
@@ -873,6 +988,7 @@ function UploadJobWizard() {
             <div className="flex gap-2">
               <Button variant="outline" onClick={w.prevStep}>Back</Button>
               <Button
+                className="bg-[#1877F2] hover:bg-[#166fe0]"
                 onClick={() => {
                   setFormError('');
                   void refetchLaunchAssetValidation().then(({ data }) => {
@@ -881,19 +997,52 @@ function UploadJobWizard() {
                       setFormError(data.message);
                       return;
                     }
-                    launch.mutate();
+                    const count = report.totalCreatives ?? 0;
+                    const unit = publishCreditCost(w.mediaType === 'VIDEO' ? 'VIDEO' : 'IMAGE');
+                    const estimated = count * unit;
+                    if (creditsWallet.data && creditsWallet.data.available < estimated) {
+                      setInsufficientOpen(true);
+                      return;
+                    }
+                    setConfirmLaunchOpen(true);
                   });
                 }}
                 disabled={
                   launch.isPending ||
-                  !report?.valid ||
+                  !report.valid ||
+                  report.status === 'INVALID' ||
                   launchAssetValidationLoading ||
                   !assetsReadyForLaunch
                 }
               >
-                {launch.isPending ? 'Launching...' : 'Launch bulk upload'}
+                {launch.isPending ? 'Launching…' : 'Launch bulk upload'}
               </Button>
             </div>
+
+            <ConfirmCreditDialog
+              open={confirmLaunchOpen}
+              onOpenChange={setConfirmLaunchOpen}
+              title="Confirm publish"
+              credits={
+                (report.totalCreatives ?? 0) *
+                publishCreditCost(w.mediaType === 'VIDEO' ? 'VIDEO' : 'IMAGE')
+              }
+              description="Credits will be reserved now and committed as each Meta ad succeeds. Failures are refunded."
+              confirming={launch.isPending}
+              onConfirm={() => {
+                setConfirmLaunchOpen(false);
+                launch.mutate();
+              }}
+            />
+            <InsufficientCreditsModal
+              open={insufficientOpen}
+              onOpenChange={setInsufficientOpen}
+              needed={
+                (report.totalCreatives ?? 0) *
+                publishCreditCost(w.mediaType === 'VIDEO' ? 'VIDEO' : 'IMAGE')
+              }
+              available={creditsWallet.data?.available ?? 0}
+            />
           </CardContent>
         </Card>
       )}

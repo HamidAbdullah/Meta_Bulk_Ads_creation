@@ -48,7 +48,10 @@ export function AdAccountSelector({
   const reconnect = useMutation({
     mutationFn: async () => {
       if (!isFirebaseConfigured()) throw new Error('Firebase is not configured');
-      const fb = await signInWithFacebookPopup();
+      const fb = await signInWithFacebookPopup(true, {
+        clearExistingSession: true,
+        businessAuthorization: true,
+      });
       return authenticateWithBackend(fb, token);
     },
     onSuccess: (session) => {

@@ -1,5 +1,4 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../prisma/prisma.service';
 import { UpdateUserDto } from './dto/update-user.dto';
 
@@ -34,10 +33,6 @@ export class UsersService {
     if (!user) throw new NotFoundException();
 
     const data: Record<string, unknown> = { ...dto };
-    if (dto.password) {
-      data.passwordHash = await bcrypt.hash(dto.password, 12);
-      delete data.password;
-    }
 
     return this.prisma.user.update({
       where: { id },

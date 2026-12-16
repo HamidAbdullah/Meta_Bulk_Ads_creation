@@ -7,6 +7,7 @@ import { useAuthStore } from '@/stores/auth-store';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Badge } from '@/components/ui/badge';
+import { AdminCreditsPanel } from '@/components/credits/admin-credits-panel';
 
 type AuditRow = {
   id: string;
@@ -43,11 +44,13 @@ export default function LogsPage() {
       </div>
 
       {isAdmin && (
-        <Card className="border-border/60">
-          <CardHeader>
-            <CardTitle className="text-lg">Audit log</CardTitle>
-            <CardDescription>Platform actions (admin)</CardDescription>
-          </CardHeader>
+        <>
+          <AdminCreditsPanel />
+          <Card className="border-border/60">
+            <CardHeader>
+              <CardTitle className="text-lg">Audit log</CardTitle>
+              <CardDescription>Platform actions (admin)</CardDescription>
+            </CardHeader>
           <CardContent>
             {auditLoading ? (
               <Skeleton className="h-32 w-full" />
@@ -73,6 +76,7 @@ export default function LogsPage() {
             )}
           </CardContent>
         </Card>
+        </>
       )}
 
       <Card className="border-border/60">

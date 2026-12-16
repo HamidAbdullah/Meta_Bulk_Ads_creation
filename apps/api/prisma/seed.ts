@@ -1,6 +1,7 @@
 import './load-env';
 import { PrismaClient, OrganizationRole } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
+import { randomBytes } from 'crypto';
 import { PERMISSIONS, PLATFORM_PERMISSIONS, ROLE_PERMISSIONS, ROLES } from '@bulk-ads/shared';
 
 const prisma = new PrismaClient();
@@ -43,7 +44,10 @@ async function main() {
 
   const superAdminRole = await prisma.role.findUnique({ where: { name: ROLES.SUPER_ADMIN } });
   if (superAdminRole) {
-    const hash = await bcrypt.hash('Admin123!@#', 12);
+    // The application has no password-auth endpoint. Keep the required legacy
+    // column populated with an unreachable random value; provision admin access
+    // by Facebook identity through the owner-approved process.
+    const hash = await bcrypt.hash(randomBytes(32).toString('hex'), 12);
     const adminUser = await prisma.user.upsert({
       where: { email: 'admin@bulkads.local' },
       update: { roleId: superAdminRole.id },

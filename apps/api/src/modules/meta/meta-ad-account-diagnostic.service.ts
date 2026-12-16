@@ -2,7 +2,6 @@ import { Injectable, Logger } from '@nestjs/common';
 import { META_LOGIN_REQUIRED_SCOPES } from '@bulk-ads/shared';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MetaApiService } from './meta-api.service';
-import { MetaAppCredentialsService } from './meta-app-credentials.service';
 import { TokenEncryptionService } from '../../common/services/token-encryption.service';
 import { FacebookTokenStatus } from '@prisma/client';
 
@@ -53,8 +52,9 @@ export interface AdAccountDiagnosticReport {
 
   token: {
     isValid: boolean;
-    appId: string | null;
+    validationEndpoint: 'GET /me';
     expiresAt: string | null;
+    metaUserId: string | null;
     grantedScopes: string[];
     requiredScopes: string[];
     missingScopes: string[];
@@ -123,7 +123,6 @@ export class MetaAdAccountDiagnosticService {
   constructor(
     private prisma: PrismaService,
     private metaApi: MetaApiService,
-    private metaAppCredentials: MetaAppCredentialsService,
     private encryption: TokenEncryptionService,
   ) {}
 
@@ -137,7 +136,7 @@ export class MetaAdAccountDiagnosticService {
 
     // ── 1. Resolve Facebook account & access token ────────────────────────────
     const fbAccount = await this.prisma.facebookAccount.findFirst({
-      where: { organizationId, isPrimary: true },
+      where: { organizationId, userId, isPrimary: true },
     });
 
     if (!fbAccount) {
@@ -166,13 +165,12 @@ export class MetaAdAccountDiagnosticService {
       ]);
     }
 
-    const credentials = await this.metaAppCredentials.resolveForUser(userId);
-
-    // ── 2. Token inspection + /me/permissions ────────────────────────────────
+    // ── 2. Token validation + /me/permissions ────────────────────────────────
     let tokenInfo: AdAccountDiagnosticReport['token'] = {
       isValid: false,
-      appId: null,
+      validationEndpoint: 'GET /me',
       expiresAt: null,
+      metaUserId: null,
       grantedScopes: [],
       requiredScopes: [...REQUIRED_SCOPES],
       missingScopes: [...REQUIRED_SCOPES],
@@ -181,7 +179,7 @@ export class MetaAdAccountDiagnosticService {
     // First: get the authoritative granted permissions list
     let grantedFromPermissionsEndpoint: string[] = [];
     try {
-      const perms = await this.metaApi.getGrantedPermissions(accessToken, credentials);
+      const perms = await this.metaApi.getGrantedPermissions(accessToken);
       grantedFromPermissionsEndpoint = perms
         .filter((p) => p.status === 'granted')
         .map((p) => p.permission);
@@ -204,34 +202,20 @@ export class MetaAdAccountDiagnosticService {
       );
     }
 
-    // Then: debug_token for token validity + expiry
     try {
-      const inspection = await this.metaApi.inspectAccessToken(accessToken, credentials);
-      // Prefer /me/permissions for scope list as it is more complete
-      const granted =
-        grantedFromPermissionsEndpoint.length > 0
-          ? grantedFromPermissionsEndpoint
-          : (inspection.scopes ?? []);
+      const me = await this.metaApi.validateAccessToken(accessToken);
+      const granted = grantedFromPermissionsEndpoint;
       tokenInfo = {
-        isValid: inspection.isValid,
-        appId: inspection.appId ?? null,
-        expiresAt: inspection.expiresAt
-          ? new Date(inspection.expiresAt * 1000).toISOString()
-          : null,
+        isValid: true,
+        validationEndpoint: 'GET /me',
+        expiresAt: fbAccount.tokenExpiresAt?.toISOString() ?? null,
+        metaUserId: me.id,
         grantedScopes: granted,
         requiredScopes: [...REQUIRED_SCOPES],
         missingScopes: REQUIRED_SCOPES.filter((s) => !granted.includes(s)),
       };
     } catch (err) {
       tokenInfo.inspectError = (err as Error).message;
-      // Still use /me/permissions data if debug_token failed
-      if (grantedFromPermissionsEndpoint.length > 0) {
-        tokenInfo.grantedScopes = grantedFromPermissionsEndpoint;
-        tokenInfo.missingScopes = REQUIRED_SCOPES.filter(
-          (s) => !grantedFromPermissionsEndpoint.includes(s),
-        );
-        tokenInfo.isValid = true; // token worked for /me/permissions
-      }
     }
 
     this.logger.log(
@@ -248,7 +232,6 @@ export class MetaAdAccountDiagnosticService {
         accessToken,
         'me/adaccounts',
         { fields: 'id,name,account_status,currency,timezone_name', limit: '500' },
-        credentials,
       );
       directAdAccounts = (raw.data ?? []).map((a) => this.toEntry(a, 'me/adaccounts'));
       this.logger.log(
@@ -278,7 +261,6 @@ export class MetaAdAccountDiagnosticService {
         accessToken,
         'me/businesses',
         { fields: 'id,name', limit: '500' },
-        credentials,
       );
       businesses = bizRaw.data ?? [];
       this.logger.log(
@@ -307,7 +289,6 @@ export class MetaAdAccountDiagnosticService {
           accessToken,
           `${biz.id}/owned_ad_accounts`,
           { fields: 'id,name,account_status,currency,timezone_name', limit: '500' },
-          credentials,
         );
         bizDiag.ownedAdAccounts = (ownedRaw.data ?? []).map((a) =>
           this.toEntry(a, `business:${biz.id}/owned`),
@@ -337,7 +318,6 @@ export class MetaAdAccountDiagnosticService {
           accessToken,
           `${biz.id}/client_ad_accounts`,
           { fields: 'id,name,account_status,currency,timezone_name', limit: '500' },
-          credentials,
         );
         bizDiag.clientAdAccounts = (clientRaw.data ?? []).map((a) =>
           this.toEntry(a, `business:${biz.id}/client`),
@@ -446,7 +426,7 @@ export class MetaAdAccountDiagnosticService {
     const recommendations: string[] = [];
 
     if (!tokenInfo.isValid && !tokenInfo.inspectError) {
-      issues.push('Token is marked INVALID by Graph API /debug_token.');
+      issues.push('Token did not pass Graph API GET /me validation.');
       recommendations.push('Reconnect Facebook — Meta rejected the stored token.');
     }
     if (tokenInfo.missingScopes.length > 0) {
@@ -577,8 +557,9 @@ export class MetaAdAccountDiagnosticService {
       organizationId,
       token: {
         isValid: false,
-        appId: null,
+        validationEndpoint: 'GET /me',
         expiresAt: null,
+        metaUserId: null,
         grantedScopes: [],
         requiredScopes: [...REQUIRED_SCOPES],
         missingScopes: [...REQUIRED_SCOPES],

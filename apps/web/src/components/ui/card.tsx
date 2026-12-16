@@ -10,6 +10,8 @@ export function CardHeader({ className, ...props }: React.HTMLAttributes<HTMLDiv
 }
 
 export function CardTitle({ className, ...props }: React.HTMLAttributes<HTMLHeadingElement>) {
+  // The title content is supplied by the caller through props.
+  // eslint-disable-next-line jsx-a11y/heading-has-content
   return <h3 className={cn('text-2xl font-semibold leading-none tracking-tight', className)} {...props} />;
 }
 

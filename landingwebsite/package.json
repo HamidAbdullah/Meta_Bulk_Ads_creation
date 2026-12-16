@@ -7,7 +7,7 @@
     "dev:clean": "rm -rf .next node_modules/.cache && next dev -p 3001",
     "build": "next build",
     "start": "next start -p 3001",
-    "lint": "next lint"
+    "lint": "eslint . --max-warnings=0"
   },
   "dependencies": {
     "clsx": "^2.1.1",

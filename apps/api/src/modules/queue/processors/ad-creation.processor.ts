@@ -6,10 +6,10 @@ import { metaQueueConfig } from '../../../config/meta-queue.config';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { MetaApiService } from '../../meta/meta-api.service';
 import { MetaService } from '../../meta/meta.service';
-import { JobProgressGateway } from '../../websocket/job-progress.gateway';
 import { JobsService } from '../../jobs/jobs.service';
 import { JobCompletionService } from '../job-completion.service';
 import { JobLogService } from '../../jobs/job-log.service';
+import { CreditsService } from '../../billing/credits.service';
 
 interface AdCreationPayload {
   jobId: string;
@@ -24,10 +24,10 @@ export class AdCreationProcessor extends WorkerHost {
     private prisma: PrismaService,
     private metaApi: MetaApiService,
     private metaService: MetaService,
-    private progressGateway: JobProgressGateway,
     private jobsService: JobsService,
     private jobCompletion: JobCompletionService,
     private jobLog: JobLogService,
+    private credits: CreditsService,
   ) {
     super();
   }
@@ -53,7 +53,7 @@ export class AdCreationProcessor extends WorkerHost {
     const creativeId = group.metaCreative?.metaCreativeId;
     if (!creativeId) throw new Error('Creative not found');
 
-    const accessToken = await this.metaService.getAccessToken(uploadJob.metaAccountId);
+    const accessToken = await this.metaService.getAccessToken(uploadJob.metaAccountId, uploadJob.userId);
     const status = uploadJob.publishStatus === 'PUBLISH' ? 'ACTIVE' : 'PAUSED';
 
     const result = await this.metaApi.createAd(accessToken, uploadJob.metaAccount.metaAccountId, {
@@ -82,16 +82,22 @@ export class AdCreationProcessor extends WorkerHost {
       data: { createdAds: { increment: 1 } },
     });
 
+    if (uploadJob.organizationId) {
+      await this.credits.commitCreative({
+        organizationId: uploadJob.organizationId,
+        jobId,
+        creativeGroupId,
+        mediaType: uploadJob.mediaType,
+      });
+    }
+
     await this.jobLog.log(jobId, `Meta ad created for ${group.index}`, {
       category: 'ad_creation',
       metadata: { creativeGroupId, metaAdId: result.id, durationMs: Date.now() - startedAt },
     });
 
-    const updated = await this.prisma.uploadJob.findUnique({ where: { id: jobId } });
-    if (updated) {
-      this.progressGateway.emitProgress(jobId, this.jobsService.toProgress(updated));
-      await this.jobCompletion.checkCompletion(jobId);
-    }
+    await this.jobsService.emitProgress(jobId);
+    await this.jobCompletion.checkCompletion(jobId);
   }
 
   async onFailed(job: Job<AdCreationPayload>, error: Error) {

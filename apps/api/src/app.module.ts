@@ -21,6 +21,8 @@ import { QueueModule } from './modules/queue/queue.module';
 import { WebsocketModule } from './modules/websocket/websocket.module';
 import { MetricsModule } from './modules/metrics/metrics.module';
 import { IntelligenceModule } from './modules/intelligence/intelligence.module';
+import { AdpilotModule } from './modules/adpilot/adpilot.module';
+import { BillingModule } from './modules/billing/billing.module';
 import { AdminModule } from './modules/admin/admin.module';
 import { AuditModule } from './modules/audit/audit.module';
 import { HealthModule } from './modules/health/health.module';
@@ -74,6 +76,8 @@ import { isLocalDev, isSyncQueue } from './config/local.config';
     WebsocketModule,
     MetricsModule,
     IntelligenceModule,
+    AdpilotModule,
+    BillingModule,
     AdminModule,
     AuditModule,
     HealthModule,

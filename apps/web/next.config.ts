@@ -30,6 +30,16 @@ const combinedEnv = {
   ...process.env,
 };
 
+for (const key of [
+  'NEXT_PUBLIC_SUPABASE_URL',
+  'NEXT_PUBLIC_SUPABASE_ANON_KEY',
+  'SUPABASE_SERVICE_ROLE_KEY',
+]) {
+  if (!process.env[key] && combinedEnv[key]) {
+    process.env[key] = combinedEnv[key];
+  }
+}
+
 function env(key: string): string {
   return combinedEnv[key] ?? '';
 }
@@ -57,6 +67,8 @@ const nextConfig: NextConfig = {
     NEXT_PUBLIC_FACEBOOK_LOGIN_CONFIG_ID: env('NEXT_PUBLIC_FACEBOOK_LOGIN_CONFIG_ID'),
     NEXT_PUBLIC_FIREBASE_AUTH_REDIRECT_URI: env('NEXT_PUBLIC_FIREBASE_AUTH_REDIRECT_URI'),
     NEXT_PUBLIC_META_APP_ID: env('META_APP_ID'),
+    NEXT_PUBLIC_SUPABASE_URL: env('NEXT_PUBLIC_SUPABASE_URL'),
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: env('NEXT_PUBLIC_SUPABASE_ANON_KEY'),
   },
   async rewrites() {
     return [
@@ -80,10 +92,12 @@ const nextConfig: NextConfig = {
     ];
   },
   experimental: {
-    // Facebook login syncs Meta assets via /api/v1 rewrite; default 30s proxy timeout causes 500s.
-    proxyTimeout: 120_000,
+    // Creative bulk uploads (videos up to 2 GB × many files) need long proxy windows.
+    // Default 30s and previous 120s both cause aborts on large folders.
+    proxyTimeout: 3_600_000,
     serverActions: {
-      bodySizeLimit: '500mb',
+      // Not used by XHR multipart uploads, but keep elevated for any server actions.
+      bodySizeLimit: '2gb',
     },
   },
 };

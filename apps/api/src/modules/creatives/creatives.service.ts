@@ -7,7 +7,6 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { MetaService } from '../meta/meta.service';
 import { MetaApiService, normalizeMetaInsightsDatePreset, type MetaInsightsDatePreset, type MetaInsightsTimeRange } from '../meta/meta-api.service';
 import { parseOptionalMetaAccountDbId } from '../meta/meta-account-id.util';
-import { MetaAppCredentialsService } from '../meta/meta-app-credentials.service';
 import type { AuthUser } from '../../common/decorators/current-user.decorator';
 
 function parseMetric(value?: string): number {
@@ -25,7 +24,6 @@ export class CreativesService {
     private prisma: PrismaService,
     private metaService: MetaService,
     private metaApi: MetaApiService,
-    private metaAppCredentials: MetaAppCredentialsService,
   ) {}
 
   async list(
@@ -40,7 +38,7 @@ export class CreativesService {
     const orgId = user.orgId;
     const accountDbId = parseOptionalMetaAccountDbId(metaAccountId, this.logger, 'creatives.list');
     datePreset = normalizeMetaInsightsDatePreset(datePreset);
-    const jobWhere: Record<string, unknown> = { organizationId: orgId };
+    const jobWhere: Record<string, unknown> = { organizationId: orgId, userId: user.id };
     if (accountDbId) jobWhere.metaAccountId = accountDbId;
     const pageNum = Math.max(1, Number(page) || 1);
     const limitNum = Math.min(Math.max(1, Number(limit) || 50), 200);
@@ -131,16 +129,14 @@ export class CreativesService {
 
     try {
       const account = await this.prisma.metaAccount.findFirst({
-        where: { id: metaAccountId, organizationId: user.orgId, isActive: true },
+        where: { id: metaAccountId, organizationId: user.orgId, userId: user.id, isActive: true },
       });
       if (!account) return map;
 
-      const token = await this.metaService.getAccessToken(account.id);
-      const credentials = await this.metaAppCredentials.resolveForUser(user.id);
+      const token = await this.metaService.getAccessToken(account.id, user.id);
       const rows = await this.metaApi.getAdLevelInsights(token, account.metaAccountId, {
         datePreset,
         timeRange,
-        credentials,
       });
 
       for (const row of rows) {

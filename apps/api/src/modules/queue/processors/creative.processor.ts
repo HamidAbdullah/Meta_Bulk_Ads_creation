@@ -7,6 +7,7 @@ import { metaQueueConfig } from '../../../config/meta-queue.config';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { MetaApiService } from '../../meta/meta-api.service';
 import { MetaService } from '../../meta/meta.service';
+import { describePlacementCreativeAssets } from '../../meta/meta-creative.builder';
 import { JobCompletionService } from '../job-completion.service';
 import { JobLogService } from '../../jobs/job-log.service';
 
@@ -44,19 +45,65 @@ export class CreativeProcessor extends WorkerHost {
     if (!uploadJob) return;
 
     const group = uploadJob.creativeGroups[0];
-    const hashes = {
+    const isVideo = uploadJob.mediaType === 'VIDEO';
+
+    const imageHashes = {
       square: group.assets.find((a) => a.type === 'SQUARE')?.metaImageHash,
       story: group.assets.find((a) => a.type === 'STORY')?.metaImageHash,
       landscape: group.assets.find((a) => a.type === 'LANDSCAPE')?.metaImageHash,
     };
-    if (!hashes.square || !hashes.story || !hashes.landscape) {
-      throw new Error('Missing image hashes');
+    const videoIds = {
+      square: group.assets.find((a) => a.type === 'SQUARE')?.metaVideoId,
+      story: group.assets.find((a) => a.type === 'STORY')?.metaVideoId,
+      landscape: group.assets.find((a) => a.type === 'LANDSCAPE')?.metaVideoId,
+    };
+
+    if (isVideo) {
+      if (!videoIds.square || !videoIds.story || !videoIds.landscape) {
+        throw new Error(
+          `Missing video ids for creative ${group.index}: square=${!!videoIds.square} vertical=${!!videoIds.story} horizontal=${!!videoIds.landscape}`,
+        );
+      }
+      if (!imageHashes.square || !imageHashes.story || !imageHashes.landscape) {
+        throw new Error(
+          `Missing video thumbnail hashes for creative ${group.index}`,
+        );
+      }
+    } else if (!imageHashes.square || !imageHashes.story || !imageHashes.landscape) {
+      throw new Error(
+        `Missing image hashes for creative ${group.index}: square=${!!imageHashes.square} vertical=${!!imageHashes.story} horizontal=${!!imageHashes.landscape}`,
+      );
     }
 
-    const accessToken = await this.metaService.getAccessToken(uploadJob.metaAccountId);
+    const resolvedHashes = {
+      square: imageHashes.square!,
+      story: imageHashes.story!,
+      landscape: imageHashes.landscape!,
+    };
+
+    const assetDebug = describePlacementCreativeAssets({
+      index: group.index,
+      assets: group.assets,
+      imageHashes: resolvedHashes,
+    });
+    this.logger.log({
+      msg: `Creative #${group.index} placement assets`,
+      jobId,
+      creativeGroupId,
+      mediaType: uploadJob.mediaType,
+      videoIds: isVideo ? videoIds : undefined,
+      ...assetDebug,
+    });
+    await this.jobLog.log(jobId, `Creative ${group.index} placement assets resolved`, {
+      category: 'creative_creation',
+      metadata: { ...assetDebug, mediaType: uploadJob.mediaType, videoIds: isVideo ? videoIds : undefined },
+    });
+
+    const accessToken = await this.metaService.getAccessToken(uploadJob.metaAccountId, uploadJob.userId);
     const creativeParams = await this.metaService.buildUploadCreativeParams(
       accessToken,
       uploadJob.organizationId ?? undefined,
+      uploadJob.metaAccountId,
       {
         name: `${uploadJob.name} - Creative ${group.index}`,
         link: uploadJob.destinationUrl,
@@ -64,7 +111,17 @@ export class CreativeProcessor extends WorkerHost {
         headline: uploadJob.headline,
         description: uploadJob.description,
         callToAction: uploadJob.cta,
-        imageHashes: { square: hashes.square, story: hashes.story, landscape: hashes.landscape },
+        imageHashes: resolvedHashes,
+        ...(isVideo
+          ? {
+              videoIds: {
+                square: videoIds.square!,
+                story: videoIds.story!,
+                landscape: videoIds.landscape!,
+              },
+              thumbnailHashes: resolvedHashes,
+            }
+          : {}),
       },
     );
 
@@ -87,7 +144,16 @@ export class CreativeProcessor extends WorkerHost {
 
     await this.jobLog.log(jobId, `Meta creative created for ${group.index}`, {
       category: 'creative_creation',
-      metadata: { creativeGroupId, metaCreativeId: result.id, durationMs: Date.now() - startedAt },
+      metadata: {
+        creativeGroupId,
+        metaCreativeId: result.id,
+        durationMs: Date.now() - startedAt,
+        mediaType: uploadJob.mediaType,
+        squareHash: resolvedHashes.square,
+        verticalHash: resolvedHashes.story,
+        horizontalHash: resolvedHashes.landscape,
+        ...(isVideo ? { videoIds } : {}),
+      },
     });
 
     await this.adQueue.add('create-ad', { jobId, creativeGroupId });

@@ -2,7 +2,6 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
-  ForbiddenException,
   Logger,
 } from '@nestjs/common';
 import { JobStatus, MediaType, PublishStatus } from '@prisma/client';
@@ -12,8 +11,9 @@ import { QueueOrchestratorService } from '../queue/queue-orchestrator.service';
 import { JobProgressGateway } from '../websocket/job-progress.gateway';
 import { MetaObjectiveService } from '../meta/meta-objective.service';
 import { parseOptionalMetaAccountDbId } from '../meta/meta-account-id.util';
-import { toJobProgress } from './job-progress.util';
+import { loadJobProgress, toJobProgress } from './job-progress.util';
 import type { AuthUser } from '../../common/decorators/current-user.decorator';
+import { CreditsService } from '../billing/credits.service';
 
 @Injectable()
 export class JobsService {
@@ -24,11 +24,13 @@ export class JobsService {
     private queueOrchestrator: QueueOrchestratorService,
     private progressGateway: JobProgressGateway,
     private metaObjectiveService: MetaObjectiveService,
+    private credits: CreditsService,
   ) {}
 
   async create(user: AuthUser, dto: CreateJobDto) {
+    await this.credits.assertFeature(user.orgId, 'bulkUpload');
     const metaAccount = await this.prisma.metaAccount.findFirst({
-      where: { id: dto.metaAccountId, organizationId: user.orgId, isActive: true },
+      where: { id: dto.metaAccountId, organizationId: user.orgId, userId: user.id, isActive: true },
     });
     if (!metaAccount) throw new NotFoundException('Meta account not found in your organization');
 
@@ -38,6 +40,8 @@ export class JobsService {
       dto.adSetId,
       dto.cta,
       dto.destinationUrl,
+      true,
+      user.id,
     );
     if (!objectiveCheck.compatible) {
       throw new BadRequestException(
@@ -73,7 +77,7 @@ export class JobsService {
     const page = Math.max(1, Number(query.page) || 1);
     const limit = Math.min(Math.max(1, Number(query.limit) || 20), 100);
     const skip = (page - 1) * limit;
-    const where: Record<string, unknown> = { organizationId: user.orgId };
+    const where: Record<string, unknown> = { organizationId: user.orgId, userId: user.id };
     if (query.status) Object.assign(where, { status: query.status });
     const accountDbId = parseOptionalMetaAccountDbId(query.metaAccountId, this.logger, 'jobs.list');
     if (accountDbId) Object.assign(where, { metaAccountId: accountDbId });
@@ -107,7 +111,7 @@ export class JobsService {
 
   async findOne(id: string, user: AuthUser) {
     const job = await this.prisma.uploadJob.findFirst({
-      where: { id, organizationId: user.orgId },
+      where: { id, organizationId: user.orgId, userId: user.id },
       include: {
         creativeGroups: {
           include: { assets: true, metaCreative: true, metaAd: true },
@@ -132,11 +136,18 @@ export class JobsService {
       throw new BadRequestException('Completed jobs cannot be cancelled');
     }
     await this.queueOrchestrator.cancelJob(id);
+    if (job.organizationId) {
+      await this.credits.refundJobRemainder({
+        organizationId: job.organizationId,
+        jobId: id,
+      });
+    }
     const updated = await this.prisma.uploadJob.update({
       where: { id },
       data: { status: JobStatus.CANCELLED, cancelledAt: new Date() },
     });
-    this.progressGateway.emitProgress(id, toJobProgress(updated));
+    const progress = await loadJobProgress(this.prisma, id);
+    if (progress) this.progressGateway.emitProgress(id, progress);
     return updated;
   }
 
@@ -153,10 +164,6 @@ export class JobsService {
       throw new BadRequestException(
         `Only failed jobs can be retried (status: ${job.status}, failed ads: ${job.failedAds})`,
       );
-    }
-
-    if (job.mediaType === MediaType.VIDEO) {
-      throw new BadRequestException('Video bulk upload is not supported yet');
     }
 
     await this.queueOrchestrator.retryFailed(id);
@@ -176,7 +183,16 @@ export class JobsService {
     const accountDbId = parseOptionalMetaAccountDbId(metaAccountId, this.logger, 'jobs.drafts');
     const where: Record<string, unknown> = {
       organizationId: user.orgId,
-      status: { in: [JobStatus.PENDING, JobStatus.FAILED, JobStatus.PARTIALLY_FAILED, JobStatus.VALIDATION_FAILED] },
+      userId: user.id,
+      status: {
+        in: [
+          JobStatus.PENDING,
+          JobStatus.VALID_WITH_WARNINGS,
+          JobStatus.FAILED,
+          JobStatus.PARTIALLY_FAILED,
+          JobStatus.VALIDATION_FAILED,
+        ],
+      },
     };
     if (accountDbId) where.metaAccountId = accountDbId;
 
@@ -209,8 +225,8 @@ export class JobsService {
       throw new BadRequestException('Job is already processing');
     }
 
-    const report = job.validationReport as { valid?: boolean };
-    if (!report.valid) {
+    const report = job.validationReport as { valid?: boolean; status?: string };
+    if (!report.valid || report.status === 'INVALID') {
       throw new BadRequestException('Validation must pass before resume');
     }
 
@@ -237,5 +253,10 @@ export class JobsService {
 
   toProgress(job: Parameters<typeof toJobProgress>[0]) {
     return toJobProgress(job);
+  }
+
+  async emitProgress(jobId: string) {
+    const progress = await loadJobProgress(this.prisma, jobId);
+    if (progress) this.progressGateway.emitProgress(jobId, progress);
   }
 }

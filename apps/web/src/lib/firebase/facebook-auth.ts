@@ -9,9 +9,10 @@ import {
 import { getFirebaseAuth } from './config';
 import { parseFacebookAuthError } from './facebook-auth-errors';
 import { extractInvalidScopes } from './facebook-auth-errors.util';
-import { normalizeAuthError } from './auth-error.util';
+import { formatAuthErrorForLog, normalizeAuthError } from './auth-error.util';
 import {
   FIREBASE_FACEBOOK_OAUTH_SCOPES,
+  FIREBASE_FACEBOOK_BUSINESS_SCOPES,
   getEffectiveOAuthScopes,
   getFacebookLoginConfigId,
   logOAuthPreflight,
@@ -31,31 +32,31 @@ const LOG_PREFIX = '[Facebook Auth]';
 const isDev = process.env.NODE_ENV === 'development';
 
 /**
- * Facebook Login for Business: use config_id from Meta dashboard OR business scopes.
- *
- * auth_type: 'rerequest' — forces Facebook to show the permission dialog again
- * even if the user previously declined some permissions. Without this,
- * Facebook silently skips declined scopes
- * and the token comes back missing them with no error shown to the user.
- *
- * @see https://developers.facebook.com/docs/facebook-login/facebook-login-for-business/
+ * Authenticate the Facebook identity only. Business permissions belong to the
+ * separate Meta asset authorization step after the user reaches the dashboard.
  */
-function buildFacebookProvider(forceRerequest = false): FacebookAuthProvider {
+function buildFacebookProvider(
+  forceRerequest = false,
+  businessAuthorization = false,
+): FacebookAuthProvider {
   const provider = new FacebookAuthProvider();
-  const configId = getFacebookLoginConfigId();
 
-  if (configId) {
-    provider.setCustomParameters({
-      config_id: configId,
-      // rerequest still needed even with config_id to re-show declined permissions
-      ...(forceRerequest && { auth_type: 'rerequest' }),
-    });
-  } else {
-    // Always use rerequest so previously-declined scopes are shown again
-    provider.setCustomParameters({ auth_type: 'rerequest' });
-    for (const scope of FIREBASE_FACEBOOK_OAUTH_SCOPES) {
-      provider.addScope(scope);
+  if (businessAuthorization) {
+    const configId = getFacebookLoginConfigId();
+    if (configId) {
+      provider.setCustomParameters({
+        config_id: configId,
+        ...(forceRerequest && { auth_type: 'rerequest' }),
+      });
+    } else {
+      provider.setCustomParameters({ auth_type: 'rerequest' });
+      for (const scope of FIREBASE_FACEBOOK_BUSINESS_SCOPES) provider.addScope(scope);
     }
+  } else {
+    // Keep the identity popup independent of Login for Business configuration.
+    // `public_profile` is supported by this Meta app. Do not request `email`:
+    // Meta rejects it as an invalid scope for the current Business Login flow.
+    provider.addScope(FIREBASE_FACEBOOK_OAUTH_SCOPES[0]);
   }
 
   return provider;
@@ -88,9 +89,16 @@ export class FacebookAuthError extends Error {
   }
 }
 
-export async function signInWithFacebookPopup(rerequest = true): Promise<FacebookSignInResult> {
+/**
+ * @param rerequest — force Facebook to re-show declined permissions
+ * @param options.clearExistingSession — sign out Firebase first (required when switching FB accounts)
+ */
+export async function signInWithFacebookPopup(
+  rerequest = true,
+  options?: { clearExistingSession?: boolean; businessAuthorization?: boolean },
+): Promise<FacebookSignInResult> {
   const auth = getFirebaseAuth();
-  const provider = buildFacebookProvider(rerequest);
+  const provider = buildFacebookProvider(rerequest, options?.businessAuthorization ?? false);
 
   if (typeof window !== 'undefined') {
     const { protocol, hostname } = window.location;
@@ -106,6 +114,17 @@ export async function signInWithFacebookPopup(rerequest = true): Promise<Faceboo
 
   try {
     await setPersistence(auth, browserLocalPersistence);
+
+    // Switching accounts while already signed into Firebase often yields a blank / cancelled popup.
+    if (options?.clearExistingSession && auth.currentUser) {
+      if (isDev) {
+        console.info(`${LOG_PREFIX} Clearing existing Firebase session before login`, {
+          uid: auth.currentUser.uid,
+        });
+      }
+      await firebaseSignOut(auth);
+    }
+
     const result = await signInWithPopup(auth, provider);
     const credential = FacebookAuthProvider.credentialFromResult(result);
 
@@ -133,18 +152,23 @@ export async function signInWithFacebookPopup(rerequest = true): Promise<Faceboo
     logAuthSuccess(signInResult);
     return signInResult;
   } catch (error) {
+    // Already a typed app error (e.g. missing token) — don't wrap again.
+    if (error instanceof FacebookAuthError) throw error;
+
     const normalized = normalizeAuthError(error);
     const message = parseFacebookAuthError(error);
     const invalidScopes = extractInvalidScopes(normalized.message);
     if (isDev) {
-      console.error(`${LOG_PREFIX} Login failed`, {
-        code: normalized.code,
-        message: normalized.message,
-        userMessage: message,
-        effectiveScopes: getEffectiveOAuthScopes(provider),
-        invalidScopes,
-        hostname: typeof window !== 'undefined' ? window.location.hostname : undefined,
-      });
+      // Next.js overlays print Error / sparse objects as `{}` — stringify everything.
+      console.error(
+        `${LOG_PREFIX} Login failed ${formatAuthErrorForLog(error, normalized)}`,
+        {
+          userMessage: message,
+          effectiveScopes: getEffectiveOAuthScopes(provider),
+          invalidScopes,
+          hostname: typeof window !== 'undefined' ? window.location.hostname : undefined,
+        },
+      );
     }
     throw new FacebookAuthError(message, normalized.code, error);
   }

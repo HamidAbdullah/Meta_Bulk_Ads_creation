@@ -28,10 +28,20 @@ export class ApiError extends Error {
     public status: number,
     message: string,
     public details?: unknown,
+    public code?: string,
   ) {
     super(message);
   }
 }
+
+type ApiErrorBody = {
+  message?: string | string[] | { message?: string; development?: { hint?: string } };
+  code?: string;
+  error?: string;
+  step?: string;
+  development?: { hint?: string };
+  details?: unknown;
+};
 
 let refreshPromise: Promise<string | null> | null = null;
 
@@ -63,8 +73,8 @@ async function refreshAccessToken(): Promise<string | null> {
       return data.accessToken;
     } catch {
       clearLocalSession();
-      if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
-        window.location.href = '/login';
+      if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/auth/sign-in')) {
+        window.location.href = '/auth/sign-in';
       }
       return null;
     } finally {
@@ -91,19 +101,15 @@ async function request<T>(
 
   const res = await fetch(`${resolveApiBaseUrl()}${path}`, { ...options, headers, credentials: 'include' });
 
-  if (res.status === 401 && !retried && !path.startsWith('/auth/')) {
-    const newToken = await refreshAccessToken();
-    if (newToken) return request<T>(path, options, newToken, true);
-  }
-
   if (!res.ok) {
-    const err = (await res.json().catch(() => ({}))) as {
-      message?: string | string[] | { message?: string; development?: { hint?: string } };
-      error?: string;
-      step?: string;
-      development?: { hint?: string };
-      details?: unknown;
-    };
+    const err = (await res.json().catch(() => ({}))) as ApiErrorBody;
+    const code = extractApiErrorCode(err);
+
+    if (res.status === 401 && !retried && !path.startsWith('/auth/') && shouldRefreshAuthToken(code)) {
+      const newToken = await refreshAccessToken();
+      if (newToken) return request<T>(path, options, newToken, true);
+    }
+
     const nested =
       typeof err.message === 'object' && err.message !== null && !Array.isArray(err.message)
         ? err.message
@@ -135,7 +141,7 @@ async function request<T>(
         serverMsg ??
         'The API returned an error. Check server logs or retry in a moment.';
     }
-    throw new ApiError(res.status, message, err.details);
+    throw new ApiError(res.status, message, err.details, code);
   }
   if (res.status === 204) return undefined as T;
   return res.json();
@@ -150,4 +156,114 @@ export const api = {
   delete: <T>(path: string, token?: string | null) => request<T>(path, { method: 'DELETE' }, token),
   upload: <T>(path: string, formData: FormData, token?: string | null) =>
     request<T>(path, { method: 'POST', body: formData }, token),
+  uploadWithProgress: <T>(
+    path: string,
+    formData: FormData,
+    token?: string | null,
+    options?: {
+      onProgress?: (percent: number) => void;
+      signal?: AbortSignal;
+      mediaType?: 'IMAGE' | 'VIDEO';
+    },
+  ): Promise<T> =>
+    new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `${resolveApiBaseUrl()}${path}`);
+      if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+      xhr.withCredentials = true;
+      // No xhr.timeout — large video folders can take many minutes.
+
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable && options?.onProgress) {
+          options.onProgress(Math.min(99, Math.round((event.loaded / event.total) * 100)));
+        }
+      };
+
+      const onAbort = () => {
+        xhr.abort();
+        reject(new ApiError(0, 'Upload cancelled'));
+      };
+      options?.signal?.addEventListener('abort', onAbort, { once: true });
+
+      xhr.onload = () => {
+        options?.signal?.removeEventListener('abort', onAbort);
+        if (xhr.status >= 200 && xhr.status < 300) {
+          options?.onProgress?.(100);
+          try {
+            resolve((xhr.responseText ? JSON.parse(xhr.responseText) : undefined) as T);
+          } catch {
+            reject(new ApiError(xhr.status, 'Invalid response from server'));
+          }
+          return;
+        }
+        let errBody: ApiErrorBody = {};
+        try {
+          errBody = JSON.parse(xhr.responseText) as ApiErrorBody;
+        } catch {
+          /* ignore */
+        }
+        const raw = errBody.message;
+        const serverMessage = Array.isArray(raw)
+          ? raw.join('. ')
+          : typeof raw === 'string'
+            ? raw
+            : xhr.statusText || 'Upload failed';
+        reject(
+          new ApiError(
+            xhr.status,
+            mapUploadFailureMessage(serverMessage, xhr.status, options?.mediaType),
+            errBody.details,
+            extractApiErrorCode(errBody),
+          ),
+        );
+      };
+
+      xhr.onerror = () => {
+        options?.signal?.removeEventListener('abort', onAbort);
+        reject(new ApiError(0, 'Network error during upload'));
+      };
+
+      xhr.onabort = () => {
+        options?.signal?.removeEventListener('abort', onAbort);
+        reject(new ApiError(0, 'Upload cancelled'));
+      };
+
+      xhr.send(formData);
+    }),
 };
+
+function mapUploadFailureMessage(
+  serverMessage: string,
+  status: number,
+  mediaType?: 'IMAGE' | 'VIDEO',
+): string {
+  const lower = serverMessage.toLowerCase();
+  const cap = mediaType === 'VIDEO' ? '2 GB' : '100 MB';
+  const noun = mediaType === 'VIDEO' ? 'Video' : 'Image';
+
+  if (
+    status === 413 ||
+    lower.includes('payload too large') ||
+    lower.includes('request entity too large') ||
+    lower.includes('entity too large')
+  ) {
+    return 'Upload exceeds server limit. Try fewer files per request, or contact support if this persists.';
+  }
+  if (lower.includes('file too large') || lower.includes('limit_file_size')) {
+    return `${noun} exceeds maximum size (${cap}).`;
+  }
+  return serverMessage || 'Upload failed';
+}
+
+function extractApiErrorCode(err: ApiErrorBody): string | undefined {
+  return typeof err.code === 'string'
+    ? err.code
+    : typeof err.error === 'string'
+      ? err.error
+      : undefined;
+}
+
+function shouldRefreshAuthToken(code: string | undefined): boolean {
+  if (!code) return true;
+  return ['UNAUTHORIZED', 'Unauthorized', 'JWT_EXPIRED', 'AUTH_TOKEN_EXPIRED'].includes(code);
+}

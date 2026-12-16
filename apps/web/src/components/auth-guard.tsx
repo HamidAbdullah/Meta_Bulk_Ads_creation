@@ -21,7 +21,7 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (ready && !accessToken) {
-      router.replace('/login');
+      router.replace('/auth/sign-in');
     }
   }, [ready, accessToken, router]);
 

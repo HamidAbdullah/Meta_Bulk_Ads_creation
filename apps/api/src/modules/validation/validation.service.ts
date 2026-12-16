@@ -3,6 +3,9 @@ import * as path from 'path';
 import * as fs from 'fs/promises';
 import {
   REQUIRED_FOLDERS,
+  MEDIA_TYPES,
+  VIDEO_EXTENSIONS,
+  IMAGE_EXTENSIONS,
   buildValidationReport,
   collectFolderFilesFromPaths,
   resolveUploadRelativePaths,
@@ -11,31 +14,45 @@ import {
   parseCreativeIndex,
   normalizeFolderName,
   folderKeyToAssetType,
-  hasReadableImageHeader,
+  hasReadableMediaHeader,
+  type MediaTypeKey,
 } from '@bulk-ads/shared';
 import type { CreativeFolderKey, UnreadableAssetRef } from '@bulk-ads/shared';
+import { readLocalFileHead } from '../../common/utils/read-file-head';
 
 @Injectable()
 export class ValidationService {
-  async validateFromStorage(storagePath: string) {
-    const { folderFiles, pathMap } = await this.scanFolder(storagePath);
-    const unreadableAssets = await this.checkReadableFromStorage(storagePath, folderFiles, pathMap);
-    return buildValidationReport(folderFiles, unreadableAssets);
+  async validateFromStorage(storagePath: string, mediaType: MediaTypeKey = MEDIA_TYPES.IMAGE) {
+    const { folderFiles, pathMap } = await this.scanFolder(storagePath, mediaType);
+    const unreadableAssets = await this.checkReadableFromStorage(
+      storagePath,
+      folderFiles,
+      pathMap,
+      mediaType,
+    );
+    return buildValidationReport(folderFiles, unreadableAssets, pathMap, { mediaType });
   }
 
-  async validateFromUpload(files: Express.Multer.File[], pathOverrides?: string[]) {
+  async validateFromUpload(
+    files: Express.Multer.File[],
+    pathOverrides?: string[],
+    mediaType: MediaTypeKey = MEDIA_TYPES.IMAGE,
+  ) {
     const relativePaths = resolveUploadRelativePaths(files, pathOverrides);
     files.forEach((file, i) => {
       file.originalname = relativePaths[i]!;
     });
 
-    const { folderFiles } = collectFolderFilesFromPaths(relativePaths);
-    const unreadableAssets = await this.checkReadableFromUpload(files);
-    return buildValidationReport(folderFiles, unreadableAssets);
+    const { folderFiles, pathMap } = collectFolderFilesFromPaths(relativePaths, { mediaType });
+    const unreadableAssets = await this.checkReadableFromUpload(files, mediaType);
+    return buildValidationReport(folderFiles, unreadableAssets, pathMap, { mediaType });
   }
 
-  /** Recursively find 1080X1080 / 1080x1080 / etc. under any parent folder (e.g. Casuals/) */
-  private async scanFolder(root: string): Promise<{
+  /** Recursively find placement folders (size or name aliases) under any parent folder. */
+  private async scanFolder(
+    root: string,
+    mediaType: MediaTypeKey = MEDIA_TYPES.IMAGE,
+  ): Promise<{
     folderFiles: Record<string, string[]>;
     pathMap: Record<string, string>;
   }> {
@@ -44,6 +61,10 @@ export class ValidationService {
       string[]
     >;
     const pathMap: Record<string, string> = {};
+    const extPattern =
+      mediaType === MEDIA_TYPES.VIDEO
+        ? new RegExp(`\\.(${VIDEO_EXTENSIONS.map((e) => e.slice(1)).join('|')})$`, 'i')
+        : new RegExp(`\\.(${IMAGE_EXTENSIONS.map((e) => e.slice(1)).join('|')})$`, 'i');
 
     const walk = async (dir: string, relPrefix: string) => {
       let entries;
@@ -61,7 +82,7 @@ export class ValidationService {
           const folderKey = normalizeFolderName(entry.name);
           if (folderKey) {
             const files = await fs.readdir(fullPath);
-            for (const filename of files.filter((f) => /\.(jpg|jpeg|png|webp)$/i.test(f))) {
+            for (const filename of files.filter((f) => extPattern.test(f))) {
               folderFiles[folderKey].push(filename);
               pathMap[`${folderKey}/${filename}`] = `${relPath}/${filename}`;
             }
@@ -80,20 +101,21 @@ export class ValidationService {
     root: string,
     folderFiles: Record<string, string[]>,
     pathMap: Record<string, string>,
+    mediaType: MediaTypeKey = MEDIA_TYPES.IMAGE,
   ): Promise<UnreadableAssetRef[]> {
     const unreadable: UnreadableAssetRef[] = [];
 
     for (const folder of REQUIRED_FOLDERS) {
       for (const filename of folderFiles[folder] ?? []) {
-        const idx = parseCreativeIndex(filename);
+        const idx = parseCreativeIndex(filename, mediaType);
         if (!idx) continue;
 
         const rel = pathMap[`${folder}/${filename}`] ?? `${folder}/${filename}`;
         const filePath = path.join(root, rel);
 
         try {
-          const buffer = await fs.readFile(filePath);
-          if (!hasReadableImageHeader(buffer)) {
+          const buffer = await readLocalFileHead(filePath, 64);
+          if (!hasReadableMediaHeader(buffer, mediaType)) {
             unreadable.push({ index: idx, folder: folder as CreativeFolderKey, filename });
           }
         } catch {
@@ -105,19 +127,22 @@ export class ValidationService {
     return unreadable;
   }
 
-  private async checkReadableFromUpload(files: Express.Multer.File[]): Promise<UnreadableAssetRef[]> {
+  private async checkReadableFromUpload(
+    files: Express.Multer.File[],
+    mediaType: MediaTypeKey = MEDIA_TYPES.IMAGE,
+  ): Promise<UnreadableAssetRef[]> {
     const unreadable: UnreadableAssetRef[] = [];
 
     for (const file of files) {
-      const parsed = parseUploadFilePath(file.originalname);
+      const parsed = parseUploadFilePath(file.originalname, { mediaType });
       if (!parsed) continue;
 
-      const idx = parseCreativeIndex(parsed.filename);
+      const idx = parseCreativeIndex(parsed.filename, mediaType);
       if (!idx) continue;
 
       try {
         const buffer = await this.readMulterFile(file);
-        if (!hasReadableImageHeader(buffer)) {
+        if (!hasReadableMediaHeader(buffer, mediaType)) {
           unreadable.push({ index: idx, folder: parsed.folder, filename: parsed.filename });
         }
       } catch {
@@ -129,8 +154,8 @@ export class ValidationService {
   }
 
   private async readMulterFile(file: Express.Multer.File): Promise<Buffer | null> {
-    if (file.buffer?.length) return file.buffer;
-    if (file.path) return fs.readFile(file.path);
+    if (file.path) return readLocalFileHead(file.path, 64);
+    if (file.buffer?.length) return file.buffer.subarray(0, Math.min(64, file.buffer.length));
     return null;
   }
 
@@ -138,8 +163,11 @@ export class ValidationService {
     return folderKeyToAssetType(folder as CreativeFolderKey);
   }
 
-  async getGroupedCreativesFromStorage(storagePath: string) {
-    const { folderFiles, pathMap } = await this.scanFolder(storagePath);
-    return groupCreativesByIndex(folderFiles, pathMap);
+  async getGroupedCreativesFromStorage(
+    storagePath: string,
+    mediaType: MediaTypeKey = MEDIA_TYPES.IMAGE,
+  ) {
+    const { folderFiles, pathMap } = await this.scanFolder(storagePath, mediaType);
+    return groupCreativesByIndex(folderFiles, pathMap, [], { mediaType });
   }
 }

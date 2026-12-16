@@ -30,9 +30,11 @@ export class MetaObjectiveService {
     cta: string,
     destinationUrl: string,
     refreshFromMeta = true,
+    userId?: string,
   ): Promise<ObjectiveCompatibilityResult> {
     const context = await this.resolveTargetingContext(
       organizationId,
+      userId,
       campaignId,
       adSetId,
       refreshFromMeta,
@@ -42,6 +44,7 @@ export class MetaObjectiveService {
 
   async validateJob(
     organizationId: string,
+    userId: string | undefined,
     job: {
       campaignId: string;
       adSetId: string;
@@ -56,17 +59,19 @@ export class MetaObjectiveService {
       job.cta,
       job.destinationUrl,
       true,
+      userId,
     );
   }
 
   private async resolveTargetingContext(
     organizationId: string,
+    userId: string | undefined,
     campaignDbId: string,
     adSetDbId: string,
     refreshFromMeta: boolean,
   ) {
     const campaign = await this.prisma.campaign.findFirst({
-      where: { id: campaignDbId, organizationId },
+      where: { id: campaignDbId, organizationId, ...(userId ? { metaAccount: { userId } } : {}) },
       include: { metaAccount: true },
     });
     if (!campaign) {
@@ -80,7 +85,7 @@ export class MetaObjectiveService {
 
     if (refreshFromMeta) {
       try {
-        const accessToken = await this.metaService.getAccessToken(campaign.metaAccount.id);
+        const accessToken = await this.metaService.getAccessToken(campaign.metaAccount.id, userId);
         const [liveCampaign, liveAdSet] = await Promise.all([
           this.metaApi.getCampaign(accessToken, campaign.metaCampaignId),
           this.metaApi.getAdSet(accessToken, adSet.metaAdSetId),

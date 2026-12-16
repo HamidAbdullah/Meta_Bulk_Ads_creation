@@ -17,6 +17,7 @@ import { MetaModule } from '../meta/meta.module';
 import { JobsModule } from '../jobs/jobs.module';
 import { StorageModule } from '../storage/storage.module';
 import { WebsocketModule } from '../websocket/websocket.module';
+import { BillingModule } from '../billing/billing.module';
 
 const bullQueueRegisters = Object.values(QUEUE_NAMES).map((name) =>
   BullModule.registerQueue({ name }),
@@ -36,6 +37,7 @@ const bullProviders = [
     ...(isSyncQueue() ? [] : bullQueueRegisters),
     MetaModule,
     StorageModule,
+    BillingModule,
     forwardRef(() => JobsModule),
     forwardRef(() => WebsocketModule),
   ],

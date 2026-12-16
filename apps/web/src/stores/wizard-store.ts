@@ -26,7 +26,7 @@ export interface WizardState {
   reset: () => void;
 }
 
-const WIZARD_MAX_STEP = 9;
+const WIZARD_MAX_STEP = 7;
 
 const initial = {
   step: 1,
@@ -67,5 +67,38 @@ export const useWizardStore = create<WizardState>()(
     },
   ),
 );
+
+/** Wait until zustand persist has rehydrated from localStorage. */
+export function waitForWizardHydration(): Promise<void> {
+  if (useWizardStore.persist.hasHydrated()) return Promise.resolve();
+  return new Promise((resolve) => {
+    const unsub = useWizardStore.persist.onFinishHydration(() => {
+      unsub();
+      resolve();
+    });
+  });
+}
+
+/**
+ * Resume the saved wizard only for failed / in-progress jobs.
+ * Ready-to-launch drafts, completed, and cancelled jobs start Create New.
+ */
+export function shouldResumeWizardJob(status: string, hasValidationReport: boolean): boolean {
+  if (
+    status === 'VALIDATING' ||
+    status === 'QUEUED' ||
+    status === 'PROCESSING' ||
+    status === 'FAILED' ||
+    status === 'PARTIALLY_FAILED' ||
+    status === 'VALIDATION_FAILED'
+  ) {
+    return true;
+  }
+  // Job created but upload/validation not finished yet — still "in progress"
+  if (status === 'PENDING' && !hasValidationReport) {
+    return true;
+  }
+  return false;
+}
 
 export { WIZARD_MAX_STEP };

@@ -5,7 +5,6 @@ import { MetaApiService } from './meta-api.service';
 import { MetaService } from './meta.service';
 import { MetaObjectiveService } from './meta-objective.service';
 import { MetaAssetSyncService } from './meta-asset-sync.service';
-import { MetaAppCredentialsService } from './meta-app-credentials.service';
 import { MetaAdAccountDiagnosticService } from './meta-ad-account-diagnostic.service';
 import { MetaRateLimitManager } from './meta-rate-limit-manager.service';
 import { MetaImageCacheService } from './meta-image-cache.service';
@@ -23,7 +22,6 @@ import { logMetaCreativeConfig } from '../../config/meta-creative.config';
     MetaService,
     MetaObjectiveService,
     MetaAssetSyncService,
-    MetaAppCredentialsService,
     MetaAdAccountDiagnosticService,
     MetaRateLimitManager,
     MetaImageCacheService,
@@ -43,7 +41,6 @@ import { logMetaCreativeConfig } from '../../config/meta-creative.config';
     MetaService,
     MetaObjectiveService,
     MetaAssetSyncService,
-    MetaAppCredentialsService,
     MetaAdAccountDiagnosticService,
     MetaRateLimitManager,
     MetaImageCacheService,

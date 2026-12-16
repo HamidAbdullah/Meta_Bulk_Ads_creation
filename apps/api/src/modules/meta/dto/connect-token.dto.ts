@@ -1,9 +1,9 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsOptional, IsString, MinLength } from 'class-validator';
+import { IsISO8601, IsOptional, IsString, MinLength } from 'class-validator';
 
 export class ConnectTokenDto {
   @ApiProperty({
-    description: 'Long-lived User access token from Meta Graph API Explorer or Business settings',
+    description: 'User access token from Meta Graph API Explorer or Business settings',
     example: 'EAAxxxx...',
   })
   @IsString()
@@ -17,4 +17,12 @@ export class ConnectTokenDto {
   @IsOptional()
   @IsString()
   adAccountId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Optional ISO-8601 expiry if known (Graph API Explorer shows this)',
+    example: '2026-12-31T23:59:59.000Z',
+  })
+  @IsOptional()
+  @IsISO8601()
+  tokenExpiresAt?: string;
 }

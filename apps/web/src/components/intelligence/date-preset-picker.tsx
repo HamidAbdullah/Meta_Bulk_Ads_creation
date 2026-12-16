@@ -58,12 +58,12 @@ export const DatePresetPicker = memo(function DatePresetPicker({
       {preset === 'custom' && (
         <div className="flex flex-wrap items-end gap-2">
           <div>
-            <label className="text-xs text-muted-foreground">Start</label>
-            <Input type="date" value={since} onChange={(e) => setSince(e.target.value)} className="h-8" />
+            <label htmlFor="date-filter-start" className="text-xs text-muted-foreground">Start</label>
+            <Input id="date-filter-start" type="date" value={since} onChange={(e) => setSince(e.target.value)} className="h-8" />
           </div>
           <div>
-            <label className="text-xs text-muted-foreground">End</label>
-            <Input type="date" value={until} onChange={(e) => setUntil(e.target.value)} className="h-8" />
+            <label htmlFor="date-filter-end" className="text-xs text-muted-foreground">End</label>
+            <Input id="date-filter-end" type="date" value={until} onChange={(e) => setUntil(e.target.value)} className="h-8" />
           </div>
           <Button size="sm" className="h-8" onClick={applyCustom} disabled={!since || !until}>
             Apply

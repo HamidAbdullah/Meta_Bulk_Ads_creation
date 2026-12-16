@@ -1,6 +1,13 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { createHash, createHmac } from 'crypto';
+import { createHash } from 'crypto';
+import { createReadStream, promises as fs } from 'fs';
+import * as https from 'https';
+import { URL } from 'url';
+// form-data is CJS — default import breaks at runtime ("default is not a constructor")
+// form-data is CommonJS; its default import is not constructable at runtime.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+import FormData = require('form-data');
 import {
   withExponentialRetry,
   isMetaRateLimitError,
@@ -9,13 +16,20 @@ import {
 } from '../../common/utils/retry.util';
 import { isMockMeta } from '../../config/local.config';
 import { MetaRateLimitManager } from './meta-rate-limit-manager.service';
-import { CTA_OPTIONS, formatCtaLabel, META_FACEBOOK_LOGIN_SCOPES } from '@bulk-ads/shared';
+import { CTA_OPTIONS, formatCtaLabel } from '@bulk-ads/shared';
 import {
+  assertFacebookOnlyHasNoInstagramPublishers,
   buildPlacementCreativePayload,
-  validatePlacementCreativePayload,
   resolveCreativePlacementMode,
+  summarizePlacementPayload,
+  validatePlacementCreativePayload,
   type PlacementCreativeInput,
 } from './meta-creative.builder';
+import {
+  MetaGraphApiException,
+  MetaTransportException,
+  type MetaGraphErrorBody,
+} from './meta-api.exception';
 
 export interface MetaAdAccount {
   id: string;
@@ -44,6 +58,10 @@ export interface MetaImageUploadResult {
   hash: string;
 }
 
+export interface MetaVideoUploadResult {
+  id: string;
+}
+
 export interface MetaCreativeResult {
   id: string;
 }
@@ -52,16 +70,13 @@ export interface MetaAdResult {
   id: string;
 }
 
-export interface MetaAppCredentials {
-  appId: string;
-  appSecret: string;
-}
-
 export interface MetaInsightsRow {
   date_start?: string;
   date_stop?: string;
   campaign_id?: string;
   campaign_name?: string;
+  adset_id?: string;
+  adset_name?: string;
   ad_id?: string;
   ad_name?: string;
   impressions?: string;
@@ -74,6 +89,8 @@ export interface MetaInsightsRow {
   ctr?: string;
   inline_link_clicks?: string;
   cost_per_inline_link_click?: string;
+  actions?: Array<{ action_type?: string; value?: string }>;
+  action_values?: Array<{ action_type?: string; value?: string }>;
 }
 
 export interface MetaPageInsightMetric {
@@ -85,7 +102,7 @@ export interface MetaPageInsightMetric {
 
 /** Marketing API + Page Insights field sets used by the dashboard */
 export const META_AD_INSIGHTS_FIELDS =
-  'impressions,clicks,spend,reach,frequency,cpc,cpm,ctr,inline_link_clicks,cost_per_inline_link_click,date_start,date_stop';
+  'impressions,clicks,spend,reach,frequency,cpc,cpm,ctr,inline_link_clicks,cost_per_inline_link_click,actions,action_values,date_start,date_stop';
 
 /** Meta deprecated page_impressions, page_engaged_users, page_fans — use current equivalents. */
 export const META_PAGE_INSIGHTS_METRICS = [
@@ -163,6 +180,8 @@ export class MetaApiService {
   private readonly apiVersion: string;
   private readonly baseUrl: string;
   private readonly maxRetries: number;
+  private readonly requestTimeoutMs: number;
+  private readonly videoUploadTimeoutMs: number;
 
   constructor(
     private config: ConfigService,
@@ -171,17 +190,18 @@ export class MetaApiService {
     this.apiVersion = config.get('META_API_VERSION', 'v21.0');
     this.baseUrl = `https://graph.facebook.com/${this.apiVersion}`;
     this.maxRetries = parseInt(config.get('META_MAX_RETRIES', '5'), 10);
+    this.requestTimeoutMs = parseInt(config.get('META_REQUEST_TIMEOUT_MS', '15000'), 10);
+    this.videoUploadTimeoutMs = parseInt(
+      config.get('META_VIDEO_UPLOAD_TIMEOUT_MS', '1800000'),
+      10,
+    );
   }
 
   /**
-   * Fetch the list of permissions the user has actually granted to the app
-   * via GET /me/permissions. This is the authoritative source — it shows the
-   * exact granted/declined state for every permission, including ones that
-   * debug_token may not list (e.g. ads_management).
+   * Fetch permissions visible to the supplied user token.
    */
   async getGrantedPermissions(
     accessToken: string,
-    credentials?: MetaAppCredentials,
   ): Promise<{ permission: string; status: 'granted' | 'declined' }[]> {
     if (isMockMeta()) {
       return [
@@ -197,7 +217,7 @@ export class MetaApiService {
     }
     const data = await this.graphGet<{
       data: { permission: string; status: string }[];
-    }>(accessToken, 'me/permissions', {}, credentials);
+    }>(accessToken, 'me/permissions');
     return (data.data ?? []).map((p) => ({
       permission: p.permission,
       status: p.status === 'granted' ? 'granted' : 'declined',
@@ -206,7 +226,6 @@ export class MetaApiService {
 
   async validateAccessToken(
     accessToken: string,
-    credentials?: MetaAppCredentials,
   ): Promise<{ id: string; name?: string }> {
     if (isMockMeta()) {
       return { id: 'mock-user', name: 'Mock User' };
@@ -215,69 +234,12 @@ export class MetaApiService {
       accessToken,
       'me',
       { fields: 'id,name' },
-      credentials,
     );
     return data;
   }
 
-  getOAuthScopes(): string[] {
-    return [...META_FACEBOOK_LOGIN_SCOPES];
-  }
-
-  /** @deprecated Server OAuth removed — use Firebase Auth + POST /auth/facebook */
-  getOAuthUrl(state: string, redirectUri?: string): string {
-    const appId = this.config.getOrThrow('META_APP_ID');
-    const uri = encodeURIComponent(redirectUri ?? this.config.get('META_CALLBACK_URL', ''));
-    const scopes = encodeURIComponent(this.getOAuthScopes().join(','));
-    return `https://www.facebook.com/${this.apiVersion}/dialog/oauth?client_id=${appId}&redirect_uri=${uri}&state=${state}&scope=${scopes}&response_type=code`;
-  }
-
-  /**
-   * Validate a user access token via Graph debug_token (uses app_id|app_secret, not appsecret_proof).
-   */
-  async inspectAccessToken(
-    userAccessToken: string,
-    credentials?: MetaAppCredentials,
-  ): Promise<{
-    isValid: boolean;
-    userId?: string;
-    appId?: string;
-    expiresAt?: number;
-    scopes?: string[];
-  }> {
-    if (isMockMeta()) {
-      return { isValid: true, userId: 'mock-fb-user', appId: 'mock-app' };
-    }
-
-    const { appId, appSecret } = this.resolveAppCredentials(credentials);
-    const params = new URLSearchParams({
-      input_token: userAccessToken,
-      access_token: `${appId}|${appSecret}`,
-    });
-    const url = `${this.baseUrl}/debug_token?${params}`;
-    const data = await this.request<{
-      data?: {
-        is_valid?: boolean;
-        user_id?: string;
-        app_id?: string;
-        expires_at?: number;
-        scopes?: string[];
-      };
-    }>(url);
-
-    const payload = data.data;
-    return {
-      isValid: Boolean(payload?.is_valid),
-      userId: payload?.user_id,
-      appId: payload?.app_id,
-      expiresAt: payload?.expires_at,
-      scopes: payload?.scopes,
-    };
-  }
-
   async getUserProfile(
     accessToken: string,
-    credentials?: MetaAppCredentials,
   ): Promise<{
     id: string;
     name?: string;
@@ -296,13 +258,11 @@ export class MetaApiService {
       accessToken,
       'me',
       { fields: 'id,name,email,picture.type(large)' },
-      credentials,
     );
   }
 
   async getFacebookPages(
     accessToken: string,
-    credentials?: MetaAppCredentials,
   ): Promise<Array<{ id: string; name: string; category?: string; access_token?: string }>> {
     if (isMockMeta()) {
       return [{ id: 'mock-page-id', name: 'Demo Page', category: 'Business' }];
@@ -313,14 +273,12 @@ export class MetaApiService {
       accessToken,
       'me/accounts',
       { fields: 'id,name,category,access_token', limit: '500' },
-      credentials,
     );
     return data.data ?? [];
   }
 
   async getBusinesses(
     accessToken: string,
-    credentials?: MetaAppCredentials,
   ): Promise<Array<{ id: string; name: string }>> {
     if (isMockMeta()) {
       return [{ id: 'mock-business-id', name: 'Demo Business Manager' }];
@@ -329,53 +287,12 @@ export class MetaApiService {
       accessToken,
       'me/businesses',
       { fields: 'id,name', limit: '500' },
-      credentials,
     );
     return data.data ?? [];
   }
 
-  async refreshLongLivedToken(
-    currentToken: string,
-  ): Promise<{ accessToken: string; expiresIn?: number }> {
-    if (isMockMeta()) {
-      return { accessToken: currentToken, expiresIn: 60 * 24 * 60 * 60 };
-    }
-    const appId = this.config.getOrThrow('META_APP_ID');
-    const appSecret = this.config.getOrThrow('META_APP_SECRET');
-    const url = `${this.baseUrl}/oauth/access_token?grant_type=fb_exchange_token&client_id=${appId}&client_secret=${appSecret}&fb_exchange_token=${currentToken}`;
-    const data = await this.request<{ access_token: string; expires_in?: number }>(url);
-    return { accessToken: data.access_token, expiresIn: data.expires_in };
-  }
-
-  async exchangeCodeForToken(
-    code: string,
-    redirectUri?: string,
-    credentials?: MetaAppCredentials,
-  ): Promise<{ accessToken: string; expiresIn?: number }> {
-    const { appId, appSecret } = this.resolveAppCredentials(credentials);
-    const redirect =
-      redirectUri ??
-      this.config.get('META_CALLBACK_URL') ??
-      this.config.get('META_REDIRECT_URI') ??
-      '';
-    const url = `${this.baseUrl}/oauth/access_token?client_id=${appId}&redirect_uri=${encodeURIComponent(redirect)}&client_secret=${appSecret}&code=${code}`;
-    const data = await this.request<{ access_token: string; expires_in?: number }>(url);
-    return { accessToken: data.access_token, expiresIn: data.expires_in };
-  }
-
-  async getLongLivedToken(
-    shortToken: string,
-    credentials?: MetaAppCredentials,
-  ): Promise<{ accessToken: string; expiresIn?: number }> {
-    const { appId, appSecret } = this.resolveAppCredentials(credentials);
-    const url = `${this.baseUrl}/oauth/access_token?grant_type=fb_exchange_token&client_id=${appId}&client_secret=${appSecret}&fb_exchange_token=${shortToken}`;
-    const data = await this.request<{ access_token: string; expires_in?: number }>(url);
-    return { accessToken: data.access_token, expiresIn: data.expires_in };
-  }
-
   async getAdAccounts(
     accessToken: string,
-    credentials?: MetaAppCredentials,
   ): Promise<MetaAdAccount[]> {
     if (isMockMeta()) {
       return [{ id: 'act_demo-account', name: 'Demo Ad Account (Local)', account_status: 1 }];
@@ -384,13 +301,7 @@ export class MetaApiService {
     // Step 1: Fetch ad accounts directly accessible by the user (/me/adaccounts)
     let directAccounts: MetaAdAccount[] = [];
     try {
-      const data = await this.graphGet<{ data: MetaAdAccount[] }>(
-        accessToken,
-        'me/adaccounts',
-        { fields: 'id,name,account_status,currency,timezone_name', limit: '500' },
-        credentials,
-      );
-      directAccounts = data.data ?? [];
+      directAccounts = await this.getDirectAdAccounts(accessToken);
       this.logger.log(
         {
           endpoint: 'me/adaccounts',
@@ -411,13 +322,12 @@ export class MetaApiService {
     }
 
     // Step 2: Fetch business-owned and client ad accounts via Business Managers
-    let businessAccounts: MetaAdAccount[] = [];
+    const businessAccounts: MetaAdAccount[] = [];
     try {
       const bizData = await this.graphGet<{ data: Array<{ id: string; name: string }> }>(
         accessToken,
         'me/businesses',
         { fields: 'id,name', limit: '500' },
-        credentials,
       );
       const businesses = bizData.data ?? [];
       this.logger.log(
@@ -432,7 +342,6 @@ export class MetaApiService {
             accessToken,
             `${biz.id}/owned_ad_accounts`,
             { fields: 'id,name,account_status,currency,timezone_name', limit: '500' },
-            credentials,
           );
           const owned = ownedData.data ?? [];
           this.logger.log(
@@ -459,7 +368,6 @@ export class MetaApiService {
             accessToken,
             `${biz.id}/client_ad_accounts`,
             { fields: 'id,name,account_status,currency,timezone_name', limit: '500' },
-            credentials,
           );
           const clients = clientData.data ?? [];
           this.logger.log(
@@ -515,6 +423,20 @@ export class MetaApiService {
     return merged;
   }
 
+  async getDirectAdAccounts(
+    accessToken: string,
+  ): Promise<MetaAdAccount[]> {
+    if (isMockMeta()) {
+      return [{ id: 'act_demo-account', name: 'Demo Ad Account (Local)', account_status: 1 }];
+    }
+    const data = await this.graphGet<{ data: MetaAdAccount[] }>(
+      accessToken,
+      'me/adaccounts',
+      { fields: 'id,name,account_status,currency,timezone_name', limit: '500' },
+    );
+    return data.data ?? [];
+  }
+
   /**
    * Raw paginated GET — used by the diagnostic service to call arbitrary
    * Graph API edges and get back the raw response without any filtering.
@@ -523,10 +445,9 @@ export class MetaApiService {
     accessToken: string,
     path: string,
     query: Record<string, string> = {},
-    credentials?: MetaAppCredentials,
     metaAccountId?: string,
   ): Promise<T> {
-    return this.graphGet<T>(accessToken, path, query, credentials, metaAccountId);
+    return this.graphGet<T>(accessToken, path, query, metaAccountId);
   }
 
   /**
@@ -540,7 +461,6 @@ export class MetaApiService {
       datePreset?: MetaInsightsDatePreset;
       timeRange?: MetaInsightsTimeRange;
       timeIncrement?: number;
-      credentials?: MetaAppCredentials;
     } = {},
   ): Promise<MetaInsightsRow[]> {
     const datePreset = normalizeMetaInsightsDatePreset(options.datePreset ?? 'last_7d');
@@ -564,7 +484,6 @@ export class MetaApiService {
       accessToken,
       `${accountId}/insights`,
       query,
-      options.credentials,
       adAccountId,
     );
     return data.data ?? [];
@@ -577,7 +496,6 @@ export class MetaApiService {
       datePreset?: MetaInsightsDatePreset;
       timeRange?: MetaInsightsTimeRange;
       limit?: number;
-      credentials?: MetaAppCredentials;
     } = {},
   ): Promise<MetaInsightsRow[]> {
     const datePreset = normalizeMetaInsightsDatePreset(options.datePreset ?? 'last_7d');
@@ -611,7 +529,6 @@ export class MetaApiService {
       accessToken,
       `${accountId}/insights`,
       query,
-      options.credentials,
       adAccountId,
     );
     return data.data ?? [];
@@ -661,7 +578,6 @@ export class MetaApiService {
       datePreset?: MetaInsightsDatePreset;
       timeRange?: MetaInsightsTimeRange;
       limit?: number;
-      credentials?: MetaAppCredentials;
     } = {},
   ): Promise<MetaInsightsRow[]> {
     const datePreset = normalizeMetaInsightsDatePreset(options.datePreset ?? 'last_7d');
@@ -674,7 +590,12 @@ export class MetaApiService {
           clicks: '380',
           spend: '156.42',
           reach: '9800',
+          frequency: '1.5',
           ctr: '3.05',
+          cpc: '0.41',
+          cpm: '12.56',
+          actions: [{ action_type: 'purchase', value: '12' }],
+          action_values: [{ action_type: 'purchase', value: '640.00' }],
         },
         {
           campaign_id: 'mock-campaign-2',
@@ -683,13 +604,18 @@ export class MetaApiService {
           clicks: '210',
           spend: '98.10',
           reach: '6100',
+          frequency: '3.2',
           ctr: '2.56',
+          cpc: '0.47',
+          cpm: '11.96',
+          actions: [{ action_type: 'purchase', value: '18' }],
+          action_values: [{ action_type: 'purchase', value: '820.00' }],
         },
       ];
     }
     const accountId = adAccountId.startsWith('act_') ? adAccountId : `act_${adAccountId}`;
     const query: Record<string, string> = {
-      fields: 'campaign_id,campaign_name,impressions,clicks,spend,reach,ctr,cpc,cpm,frequency,inline_link_clicks',
+      fields: 'campaign_id,campaign_name,impressions,clicks,spend,reach,ctr,cpc,cpm,frequency,inline_link_clicks,actions,action_values',
       level: 'campaign',
       limit: String(options.limit ?? 25),
     };
@@ -702,7 +628,90 @@ export class MetaApiService {
       accessToken,
       `${accountId}/insights`,
       query,
-      options.credentials,
+      adAccountId,
+    );
+    return data.data ?? [];
+  }
+
+  /** Ad-set level insights for Audience Intelligence “By audience”. */
+  async getAdAccountAdSetInsights(
+    accessToken: string,
+    adAccountId: string,
+    options: {
+      datePreset?: MetaInsightsDatePreset;
+      timeRange?: MetaInsightsTimeRange;
+      limit?: number;
+    } = {},
+  ): Promise<MetaInsightsRow[]> {
+    const datePreset = normalizeMetaInsightsDatePreset(options.datePreset ?? 'last_7d');
+    if (isMockMeta()) {
+      return [
+        {
+          adset_id: 'mock-adset-1',
+          adset_name: 'Prospecting — Lookalike 1%',
+          campaign_id: 'mock-campaign-1',
+          campaign_name: 'Demo Campaign',
+          impressions: '9000',
+          clicks: '240',
+          spend: '110.00',
+          reach: '7200',
+          frequency: '1.4',
+          ctr: '2.67',
+          cpc: '0.46',
+          cpm: '12.22',
+          actions: [{ action_type: 'purchase', value: '8' }],
+          action_values: [{ action_type: 'purchase', value: '420.00' }],
+        },
+        {
+          adset_id: 'mock-adset-2',
+          adset_name: 'Retargeting — Cart abandoners',
+          campaign_id: 'mock-campaign-2',
+          campaign_name: 'Retargeting',
+          impressions: '5200',
+          clicks: '180',
+          spend: '72.00',
+          reach: '2100',
+          frequency: '3.8',
+          ctr: '3.46',
+          cpc: '0.40',
+          cpm: '13.85',
+          actions: [{ action_type: 'purchase', value: '14' }],
+          action_values: [{ action_type: 'purchase', value: '610.00' }],
+        },
+        {
+          adset_id: 'mock-adset-3',
+          adset_name: 'Retargeting — Site visitors 14d',
+          campaign_id: 'mock-campaign-2',
+          campaign_name: 'Retargeting',
+          impressions: '3000',
+          clicks: '90',
+          spend: '40.00',
+          reach: '1500',
+          frequency: '4.2',
+          ctr: '3.00',
+          cpc: '0.44',
+          cpm: '13.33',
+          actions: [{ action_type: 'purchase', value: '6' }],
+          action_values: [{ action_type: 'purchase', value: '250.00' }],
+        },
+      ];
+    }
+    const accountId = adAccountId.startsWith('act_') ? adAccountId : `act_${adAccountId}`;
+    const query: Record<string, string> = {
+      fields:
+        'adset_id,adset_name,campaign_id,campaign_name,impressions,clicks,spend,reach,ctr,cpc,cpm,frequency,inline_link_clicks,actions,action_values',
+      level: 'adset',
+      limit: String(options.limit ?? 50),
+    };
+    if (options.timeRange) {
+      query.time_range = JSON.stringify(options.timeRange);
+    } else {
+      query.date_preset = datePreset;
+    }
+    const data = await this.graphGet<{ data: MetaInsightsRow[] }>(
+      accessToken,
+      `${accountId}/insights`,
+      query,
       adAccountId,
     );
     return data.data ?? [];
@@ -717,7 +726,6 @@ export class MetaApiService {
     pageId: string,
     options: {
       datePreset?: MetaInsightsDatePreset;
-      credentials?: MetaAppCredentials;
     } = {},
   ): Promise<MetaPageInsightMetric[]> {
     const datePreset = normalizeMetaInsightsDatePreset(options.datePreset ?? 'last_7d');
@@ -752,7 +760,6 @@ export class MetaApiService {
             period: 'day',
             date_preset: datePreset,
           },
-          options.credentials,
         );
         if (data.data?.length) return data.data;
       } catch (err) {
@@ -774,7 +781,6 @@ export class MetaApiService {
             period: 'day',
             date_preset: datePreset,
           },
-          options.credentials,
         );
         for (const row of data.data ?? []) {
           byName.set(row.name, row);
@@ -838,7 +844,6 @@ export class MetaApiService {
       accessToken,
       `${accountId}/campaigns`,
       { fields: 'id,name,status,objective', limit: '500' },
-      undefined,
       adAccountId,
     );
     return data.data ?? [];
@@ -891,21 +896,12 @@ export class MetaApiService {
   async getInstagramBusinessAccount(
     accessToken: string,
     pageId: string,
-    credentials?: MetaAppCredentials,
   ): Promise<{ id: string; username?: string } | null> {
     if (isMockMeta()) {
       return { id: 'mock-instagram-user-id', username: 'mock_ig' };
     }
     try {
-      const data = await this.graphGet<{
-        instagram_business_account?: { id: string; username?: string };
-      }>(
-        accessToken,
-        pageId,
-        { fields: 'instagram_business_account{id,username}' },
-        credentials,
-      );
-      return data.instagram_business_account ?? null;
+      return await this.getInstagramBusinessAccountStrict(accessToken, pageId);
     } catch (err) {
       this.logger.warn(
         { pageId, err: (err as Error).message },
@@ -915,10 +911,26 @@ export class MetaApiService {
     }
   }
 
+  async getInstagramBusinessAccountStrict(
+    accessToken: string,
+    pageId: string,
+  ): Promise<{ id: string; username?: string } | null> {
+    if (isMockMeta()) {
+      return { id: 'mock-instagram-user-id', username: 'mock_ig' };
+    }
+    const data = await this.graphGet<{
+      instagram_business_account?: { id: string; username?: string };
+    }>(
+      accessToken,
+      pageId,
+      { fields: 'instagram_business_account{id,username}' },
+    );
+    return data.instagram_business_account ?? null;
+  }
+
   async listAdAccountPromotePages(
     accessToken: string,
     adAccountId: string,
-    credentials?: MetaAppCredentials,
   ): Promise<Array<{ id: string; name?: string }>> {
     if (isMockMeta()) {
       return [{ id: 'mock-page-id', name: 'Mock Page' }];
@@ -928,7 +940,6 @@ export class MetaApiService {
       accessToken,
       `${accountId}/promote_pages`,
       { fields: 'id,name', limit: '500' },
-      credentials,
       adAccountId,
     );
     return data.data ?? [];
@@ -937,7 +948,6 @@ export class MetaApiService {
   async listAdAccountInstagramAccounts(
     accessToken: string,
     adAccountId: string,
-    credentials?: MetaAppCredentials,
   ): Promise<Array<{ id: string; username?: string }>> {
     if (isMockMeta()) {
       return [{ id: 'mock-instagram-user-id', username: 'mock_ig' }];
@@ -947,7 +957,6 @@ export class MetaApiService {
       accessToken,
       `${accountId}/instagram_accounts`,
       { fields: 'id,username', limit: '500' },
-      credentials,
       adAccountId,
     );
     return data.data ?? [];
@@ -956,7 +965,6 @@ export class MetaApiService {
   async getNodeBusiness(
     accessToken: string,
     nodeId: string,
-    credentials?: MetaAppCredentials,
   ): Promise<{ id: string; name?: string } | null> {
     if (isMockMeta()) {
       return { id: 'mock-business-id', name: 'Mock Business' };
@@ -966,7 +974,6 @@ export class MetaApiService {
         accessToken,
         nodeId,
         { fields: 'business{id,name}' },
-        credentials,
       );
       return data.business ?? null;
     } catch (err) {
@@ -1014,7 +1021,7 @@ export class MetaApiService {
       body.is_adset_budget_sharing_enabled = sharing ? 'true' : 'false';
     }
 
-    const data = await this.graphPost<{ id: string }>(accessToken, `${accountId}/campaigns`, body, undefined, adAccountId);
+    const data = await this.graphPost<{ id: string }>(accessToken, `${accountId}/campaigns`, body, adAccountId);
     return { id: data.id };
   }
 
@@ -1064,7 +1071,7 @@ export class MetaApiService {
     // Meta requires a start time for new ad sets
     body.start_time = String(Math.floor(Date.now() / 1000) + 60);
 
-    const data = await this.graphPost<{ id: string }>(accessToken, `${accountId}/adsets`, body, undefined, adAccountId);
+    const data = await this.graphPost<{ id: string }>(accessToken, `${accountId}/adsets`, body, adAccountId);
     return { id: data.id };
   }
 
@@ -1077,7 +1084,6 @@ export class MetaApiService {
       accessToken,
       `${accountId}/adspixels`,
       { fields: 'id,name', limit: '100' },
-      undefined,
       adAccountId,
     );
     return data.data ?? [];
@@ -1101,7 +1107,7 @@ export class MetaApiService {
       }>(accessToken, `${accountId}/adcreatives`, {
         fields: 'asset_feed_spec,object_story_spec',
         limit: '100',
-      }, undefined, adAccountId);
+      }, adAccountId);
       for (const row of res.data ?? []) {
         this.extractCtaTypesFromCreative(row, found);
       }
@@ -1168,7 +1174,6 @@ export class MetaApiService {
         bytes: imageBuffer.toString('base64'),
         name: filename,
       },
-      undefined,
       adAccountId,
     );
 
@@ -1177,57 +1182,123 @@ export class MetaApiService {
     return { hash: hashes[0].hash };
   }
 
+  /**
+   * Stream a local video file to Meta Advideos (never base64 / RAM-buffer the whole file).
+   */
+  async uploadVideo(
+    accessToken: string,
+    adAccountId: string,
+    localFilePath: string,
+    filename: string,
+  ): Promise<MetaVideoUploadResult> {
+    if (isMockMeta()) {
+      const hash = createHash('md5').update(filename).digest('hex').slice(0, 12);
+      return { id: `mock_video_${hash}` };
+    }
+
+    const stats = await fs.stat(localFilePath);
+    if (!stats.size) {
+      throw new Error(`Empty video file for ${filename}`);
+    }
+
+    const accountId = adAccountId.startsWith('act_') ? adAccountId : `act_${adAccountId}`;
+
+    this.logger.log({
+      msg: 'Uploading video to Meta Advideos',
+      accountId,
+      filename,
+      bytes: stats.size,
+    });
+
+    // Rebuild FormData on each attempt — streams cannot be replayed after a retry.
+    const data = await this.graphPostMultipart<{ id: string }>(
+      `${accountId}/advideos`,
+      () => {
+        const form = new FormData();
+        form.append('access_token', accessToken);
+        form.append('name', filename);
+        form.append('source', createReadStream(localFilePath), {
+          filename,
+          contentType: mimeForVideo(filename),
+          knownLength: stats.size,
+        });
+        return form;
+      },
+      adAccountId,
+      this.videoUploadTimeoutMs,
+    );
+    if (!data.id) throw new Error(`Video upload failed for ${filename}: no id returned`);
+    return { id: data.id };
+  }
+
   async createAdCreative(
     accessToken: string,
     adAccountId: string,
     params: PlacementCreativeInput & { name: string },
   ): Promise<MetaCreativeResult> {
-    if (isMockMeta()) {
-      const mockPayload = buildPlacementCreativePayload(params);
-      const validation = validatePlacementCreativePayload(
-        mockPayload.object_story_spec,
-        mockPayload.asset_feed_spec,
-      );
-      this.logger.log({
-        msg: 'Meta creative payload (mock)',
-        creativeName: params.name,
-        generatedMetaPayload: mockPayload,
-        objectStorySpec: mockPayload.object_story_spec,
-        assetFeedSpec: mockPayload.asset_feed_spec,
-        childAttachmentsCount: validation.childAttachmentsCount,
-        interactiveComponentsSpecCount: validation.interactiveComponentsSpecCount,
-      });
-      return { id: `mock_creative_${Date.now()}` };
+    const payload = buildPlacementCreativePayload(params);
+    const placementMode = resolveCreativePlacementMode(params);
+    const validation = validatePlacementCreativePayload(
+      payload.object_story_spec,
+      payload.asset_feed_spec,
+    );
+    const placementSummary = summarizePlacementPayload(payload);
+
+    if (placementMode === 'facebook_only') {
+      assertFacebookOnlyHasNoInstagramPublishers(payload);
     }
 
-    const accountId = adAccountId.startsWith('act_') ? adAccountId : `act_${adAccountId}`;
-    const { object_story_spec, asset_feed_spec } = buildPlacementCreativePayload(params);
-    const placementMode = resolveCreativePlacementMode(params);
-    const validation = validatePlacementCreativePayload(object_story_spec, asset_feed_spec);
-
-    const generatedMetaPayload = {
+    const requestBody: Record<string, string> = {
       name: params.name,
-      placementMode,
-      object_story_spec,
-      asset_feed_spec,
+      object_story_spec: JSON.stringify(payload.object_story_spec),
     };
+    if (payload.asset_feed_spec) {
+      requestBody.asset_feed_spec = JSON.stringify(payload.asset_feed_spec);
+    }
+    if (payload.use_page_actor_override) {
+      requestBody.use_page_actor_override = 'true';
+    }
 
     this.logger.log({
-      msg: 'Meta creative payload',
+      msg: 'Meta creative FINAL payload before API request',
       creativeName: params.name,
       placementMode,
-      generatedMetaPayload,
-      objectStorySpec: object_story_spec,
-      assetFeedSpec: asset_feed_spec,
+      ad_formats: placementSummary.ad_formats,
+      squareHash: placementSummary.squareHash,
+      verticalHash: placementSummary.verticalHash,
+      horizontalHash: placementSummary.horizontalHash,
+      squareVideoId: placementSummary.squareVideoId,
+      verticalVideoId: placementSummary.verticalVideoId,
+      horizontalVideoId: placementSummary.horizontalVideoId,
+      page_id: placementSummary.page_id,
+      instagram_user_id: placementSummary.instagram_user_id,
+      instagram_actor_id: placementSummary.instagram_actor_id,
+      use_page_actor_override: placementSummary.use_page_actor_override,
+      publisher_platforms: placementSummary.publisher_platforms,
+      facebook_positions: placementSummary.facebook_positions,
+      instagram_positions: placementSummary.instagram_positions,
+      messenger_positions: placementSummary.messenger_positions,
+      device_platforms: placementSummary.device_platforms,
+      hasInstagramInPublishers: placementSummary.hasInstagramInPublishers,
+      hasMessengerInPublishers: placementSummary.hasMessengerInPublishers,
+      object_story_spec: payload.object_story_spec,
+      asset_feed_spec: payload.asset_feed_spec,
+      requestBodyKeys: Object.keys(requestBody),
       childAttachmentsCount: validation.childAttachmentsCount,
       interactiveComponentsSpecCount: validation.interactiveComponentsSpecCount,
     });
 
-    const data = await this.graphPost<{ id: string }>(accessToken, `${accountId}/adcreatives`, {
-      name: params.name,
-      object_story_spec: JSON.stringify(object_story_spec),
-      asset_feed_spec: JSON.stringify(asset_feed_spec),
-    }, undefined, adAccountId);
+    if (isMockMeta()) {
+      return { id: `mock_creative_${Date.now()}` };
+    }
+
+    const accountId = adAccountId.startsWith('act_') ? adAccountId : `act_${adAccountId}`;
+    const data = await this.graphPost<{ id: string }>(
+      accessToken,
+      `${accountId}/adcreatives`,
+      requestBody,
+      adAccountId,
+    );
     return { id: data.id };
   }
 
@@ -1245,88 +1316,157 @@ export class MetaApiService {
       adset_id: params.adSetId,
       creative: JSON.stringify({ creative_id: params.creativeId }),
       status: params.status,
-    }, undefined, adAccountId);
+    }, adAccountId);
     return { id: data.id };
-  }
-
-  private resolveAppCredentials(credentials?: MetaAppCredentials): MetaAppCredentials {
-    if (credentials?.appId && credentials?.appSecret) {
-      return credentials;
-    }
-    const appId = this.config.get<string>('META_APP_ID')?.trim();
-    const appSecret = this.config.get<string>('META_APP_SECRET')?.trim();
-    if (!appId || !appSecret) {
-      throw new Error('META_APP_ID and META_APP_SECRET are not configured');
-    }
-    return { appId, appSecret };
-  }
-
-  private resolveAppSecretForProof(credentials?: MetaAppCredentials): string | undefined {
-    return (
-      credentials?.appSecret?.trim() ||
-      this.config.get<string>('META_APP_SECRET')?.trim() ||
-      undefined
-    );
-  }
-
-  private appSecretProof(accessToken: string, appSecret: string): string {
-    return createHmac('sha256', appSecret).update(accessToken).digest('hex');
   }
 
   private appendGraphAuthParams(
     params: URLSearchParams,
     accessToken: string,
-    credentials?: MetaAppCredentials,
   ): void {
     params.set('access_token', accessToken);
-    const appSecret = this.resolveAppSecretForProof(credentials);
-    if (appSecret) {
-      params.set('appsecret_proof', this.appSecretProof(accessToken, appSecret));
-    }
-  }
-
-  private isInvalidAppSecretProofError(err: unknown): boolean {
-    const msg = err instanceof Error ? err.message : String(err);
-    return msg.includes('appsecret_proof') || msg.includes('Invalid appsecret_proof');
   }
 
   private async graphGet<T>(
     accessToken: string,
     path: string,
     query: Record<string, string> = {},
-    credentials?: MetaAppCredentials,
     metaAccountId?: string,
   ): Promise<T> {
     const params = new URLSearchParams(query);
-    this.appendGraphAuthParams(params, accessToken, credentials);
+    this.appendGraphAuthParams(params, accessToken);
     const url = `${this.baseUrl}/${path}?${params}`;
-    try {
-      return await this.request<T>(url, { path, metaAccountId });
-    } catch (err) {
-      if (!this.isInvalidAppSecretProofError(err)) throw err;
-      this.logger.warn({ path }, 'Graph GET failed appsecret_proof; retrying without proof');
-      const fallback = new URLSearchParams(query);
-      fallback.set('access_token', accessToken);
-      return this.request<T>(`${this.baseUrl}/${path}?${fallback}`, { path, metaAccountId });
-    }
+    return this.request<T>(url, { path, metaAccountId });
   }
 
   private async graphPost<T>(
     accessToken: string,
     path: string,
     body: Record<string, string>,
-    credentials?: MetaAppCredentials,
     metaAccountId?: string,
   ): Promise<T> {
     const params = new URLSearchParams(body);
-    this.appendGraphAuthParams(params, accessToken, credentials);
+    this.appendGraphAuthParams(params, accessToken);
     const url = `${this.baseUrl}/${path}`;
     return this.request<T>(url, { method: 'POST', path, metaAccountId, isPost: true, postBody: params.toString() });
   }
 
+  private async graphPostMultipart<T>(
+    path: string,
+    buildForm: () => FormData,
+    metaAccountId?: string,
+    timeoutMs?: number,
+  ): Promise<T> {
+    const url = `${this.baseUrl}/${path}`;
+    const accountKey = this.rateLimitManager.resolveAccountKey(path, metaAccountId);
+    const limiter = this.rateLimitManager.forAccount(accountKey);
+    const timeout = timeoutMs ?? this.videoUploadTimeoutMs;
+
+    return limiter.schedule(
+      () =>
+        this.executeWithRetry<T>(
+          async () => {
+            const form = buildForm();
+            try {
+              const headers = form.getHeaders() as Record<string, string>;
+              const contentLength = await new Promise<number>((resolve, reject) => {
+                form.getLength((err, length) => (err ? reject(err) : resolve(length)));
+              });
+              headers['Content-Length'] = String(contentLength);
+
+              // Use https + form.pipe — Node fetch + form-data streams fails with
+              // opaque "Could not reach Meta Graph API" (duplex / BodyInit mismatch).
+              const res = await this.postMultipartViaHttps(url, form, headers, timeout);
+              return await this.parseGraphResponse<T>(res, path, accountKey);
+            } catch (err) {
+              if (err instanceof MetaGraphApiException) throw err;
+              this.logger.warn(
+                {
+                  path,
+                  err: String((err as Error)?.message ?? err).slice(0, 300),
+                  cause: String((err as { cause?: unknown })?.cause ?? '').slice(0, 300),
+                },
+                'Meta multipart upload transport failure',
+              );
+              throw new MetaTransportException(err, path);
+            }
+          },
+          path,
+          limiter,
+        ),
+      { path },
+    );
+  }
+
+  /**
+   * Stream multipart FormData to Graph via Node https (not fetch).
+   * Keeps video off the heap — pipes file stream straight to Meta.
+   */
+  private postMultipartViaHttps(
+    url: string,
+    form: FormData,
+    headers: Record<string, string>,
+    timeoutMs: number,
+  ): Promise<Response> {
+    return new Promise((resolve, reject) => {
+      const parsed = new URL(url);
+      const req = https.request(
+        {
+          protocol: parsed.protocol,
+          hostname: parsed.hostname,
+          port: parsed.port || 443,
+          path: `${parsed.pathname}${parsed.search}`,
+          method: 'POST',
+          headers,
+        },
+        (incoming) => {
+          const chunks: Buffer[] = [];
+          incoming.on('data', (chunk: Buffer) => chunks.push(chunk));
+          incoming.on('end', () => {
+            const body = Buffer.concat(chunks).toString('utf8');
+            const outHeaders = new Headers();
+            for (const [key, value] of Object.entries(incoming.headers)) {
+              if (value == null) continue;
+              if (Array.isArray(value)) {
+                for (const item of value) outHeaders.append(key, item);
+              } else {
+                outHeaders.set(key, value);
+              }
+            }
+            resolve(
+              new Response(body, {
+                status: incoming.statusCode ?? 500,
+                statusText: incoming.statusMessage ?? '',
+                headers: outHeaders,
+              }),
+            );
+          });
+          incoming.on('error', reject);
+        },
+      );
+
+      req.setTimeout(timeoutMs, () => {
+        req.destroy(Object.assign(new Error('Meta Graph API request timed out.'), { code: 'ETIMEDOUT' }));
+      });
+      req.on('error', reject);
+      form.on('error', (err) => {
+        req.destroy(err);
+        reject(err);
+      });
+      form.pipe(req);
+    });
+  }
+
   private async request<T>(
     url: string,
-    meta?: { method?: string; path?: string; metaAccountId?: string; isPost?: boolean; postBody?: string },
+    meta?: {
+      method?: string;
+      path?: string;
+      metaAccountId?: string;
+      isPost?: boolean;
+      postBody?: string;
+      timeoutMs?: number;
+    },
   ): Promise<T> {
     const path = meta?.path ?? this.extractPathFromUrl(url);
     const accountKey = this.rateLimitManager.resolveAccountKey(path, meta?.metaAccountId);
@@ -1336,16 +1476,29 @@ export class MetaApiService {
       () =>
         this.executeWithRetry<T>(
           async () => {
-            const res = await fetch(url, {
-              method: meta?.method ?? 'GET',
-              ...(meta?.isPost
-                ? {
-                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                    body: meta.postBody,
-                  }
-                : {}),
-            });
-            return this.parseGraphResponse<T>(res, path, accountKey);
+            const controller = new AbortController();
+            const timeout = setTimeout(
+              () => controller.abort(),
+              meta?.timeoutMs ?? this.requestTimeoutMs,
+            );
+            try {
+              const res = await fetch(url, {
+                method: meta?.method ?? 'GET',
+                signal: controller.signal,
+                ...(meta?.isPost
+                  ? {
+                      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                      body: meta.postBody,
+                    }
+                  : {}),
+              });
+              return await this.parseGraphResponse<T>(res, path, accountKey);
+            } catch (err) {
+              if (err instanceof MetaGraphApiException) throw err;
+              throw new MetaTransportException(err, path);
+            } finally {
+              clearTimeout(timeout);
+            }
           },
           path,
           limiter,
@@ -1363,6 +1516,10 @@ export class MetaApiService {
       maxAttempts: this.maxRetries,
       backoffScheduleMs: [...META_RATE_LIMIT_BACKOFF_MS],
       retryOn: (e) => isMetaRateLimitError(e) || isNetworkError(e),
+      delayFor: (attempt, error) =>
+        isNetworkError(error) && !isMetaRateLimitError(error)
+          ? Math.min(500 * Math.pow(2, attempt - 1), 5000)
+          : undefined,
       onRetry: (attempt, error, delayMs) => {
         limiter.recordRetry();
         this.logger.warn(
@@ -1375,14 +1532,38 @@ export class MetaApiService {
 
   private async parseGraphResponse<T>(res: Response, path: string, accountKey: string): Promise<T> {
     this.rateLimitManager.forAccount(accountKey).recordResponseHeaders(res.headers);
-    const json = await res.json();
+    const text = await res.text();
+    const json = this.parseGraphJson(text, res.ok);
     if (!res.ok) {
-      const err = new Error(JSON.stringify(json));
-      (err as { code?: number }).code = res.status;
-      throw err;
+      throw new MetaGraphApiException(res.status, this.extractGraphError(json, res.statusText), path);
     }
     this.logger.debug({ path, status: res.status, accountKey }, 'Meta API success');
     return json as T;
+  }
+
+  private parseGraphJson(text: string, ok: boolean): unknown {
+    if (!text.trim()) return {};
+    try {
+      return JSON.parse(text) as unknown;
+    } catch (err) {
+      if (!ok) {
+        return { error: { message: text, type: 'InvalidGraphResponse' } };
+      }
+      throw err;
+    }
+  }
+
+  private extractGraphError(json: unknown, fallbackMessage: string): MetaGraphErrorBody {
+    if (typeof json === 'object' && json !== null) {
+      const maybeError = (json as { error?: unknown }).error;
+      if (typeof maybeError === 'object' && maybeError !== null) {
+        return maybeError as MetaGraphErrorBody;
+      }
+    }
+    return {
+      message: fallbackMessage || 'Meta API request failed.',
+      type: 'MetaApiError',
+    };
   }
 
   private extractPathFromUrl(url: string): string {
@@ -1393,4 +1574,11 @@ export class MetaApiService {
       return url;
     }
   }
+}
+
+function mimeForVideo(filename: string): string {
+  const lower = filename.toLowerCase();
+  if (lower.endsWith('.mov')) return 'video/quicktime';
+  if (lower.endsWith('.webm')) return 'video/webm';
+  return 'video/mp4';
 }

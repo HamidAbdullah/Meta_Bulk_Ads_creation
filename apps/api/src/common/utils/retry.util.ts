@@ -3,6 +3,7 @@ export interface RetryOptions {
   baseDelayMs?: number;
   maxDelayMs?: number;
   retryOn?: (error: unknown) => boolean;
+  delayFor?: (attempt: number, error: unknown) => number | undefined;
   /** Fixed backoff schedule in ms (overrides exponential when set). */
   backoffScheduleMs?: number[];
   onRetry?: (attempt: number, error: unknown, delayMs: number) => void;
@@ -32,6 +33,7 @@ export async function withExponentialRetry<T>(
       lastError = error;
       if (attempt === maxAttempts || !retryOn(error)) throw error;
       const delay =
+        options.delayFor?.(attempt, error) ??
         schedule?.[attempt - 1] ??
         Math.min(baseDelayMs * Math.pow(2, attempt - 1), maxDelayMs);
       const jitter = Math.random() * 0.3 * delay;
@@ -46,7 +48,9 @@ export function extractMetaErrorCode(error: unknown): number | null {
   const msg = String((error as { message?: string })?.message ?? error);
   const match = msg.match(/\(#(\d+)\)/);
   if (match) return parseInt(match[1], 10);
-  const code = (error as { code?: number })?.code;
+  const response = getErrorResponse(error);
+  const details = response?.details as { code?: number } | undefined;
+  const code = (error as { code?: number })?.code ?? details?.code;
   return typeof code === 'number' ? code : null;
 }
 
@@ -75,6 +79,43 @@ export function isRateLimitError(error: unknown): boolean {
 }
 
 export function isNetworkError(error: unknown): boolean {
-  const code = (error as { code?: string })?.code;
-  return ['ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'ECONNREFUSED'].includes(code ?? '');
+  const code = getTransportCode(error);
+  const response = getErrorResponse(error);
+  const appCode = typeof response?.code === 'string' ? response.code : undefined;
+  const msg = String((error as { message?: string })?.message ?? error).toLowerCase();
+  const causeMessage = String(
+    ((error as { cause?: { message?: string } })?.cause?.message ?? ''),
+  ).toLowerCase();
+
+  if (appCode === 'NETWORK_ERROR' || appCode === 'META_NETWORK_ERROR' || appCode === 'META_TIMEOUT') return true;
+  if (
+    [
+      'ECONNRESET',
+      'ETIMEDOUT',
+      'ENOTFOUND',
+      'ECONNREFUSED',
+      'EAI_AGAIN',
+      'UND_ERR_CONNECT_TIMEOUT',
+      'UND_ERR_HEADERS_TIMEOUT',
+      'UND_ERR_SOCKET',
+    ].includes(code ?? '')
+  ) {
+    return true;
+  }
+  return msg.includes('fetch failed') || causeMessage.includes('fetch failed');
+}
+
+function getErrorResponse(error: unknown): Record<string, unknown> | undefined {
+  const maybe = error as { getResponse?: () => unknown };
+  const response = typeof maybe.getResponse === 'function' ? maybe.getResponse() : undefined;
+  return typeof response === 'object' && response !== null
+    ? (response as Record<string, unknown>)
+    : undefined;
+}
+
+function getTransportCode(error: unknown): string | undefined {
+  const direct = (error as { code?: unknown })?.code;
+  if (typeof direct === 'string') return direct;
+  const cause = (error as { cause?: { code?: unknown } })?.cause;
+  return typeof cause?.code === 'string' ? cause.code : undefined;
 }

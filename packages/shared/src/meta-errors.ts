@@ -3,12 +3,48 @@ export interface FriendlyMetaError {
   message: string;
   fix?: string;
   code?: string | number;
+  status?: number;
+  details?: Record<string, unknown>;
 }
 
 const RULES: Array<{
   match: (text: string, subcode?: number) => boolean;
   error: FriendlyMetaError;
 }> = [
+  {
+    match: (t) => isAppCredentialsMismatchText(t),
+    error: {
+      title: 'Invalid token',
+      message: 'Meta rejected this access token.',
+      fix: 'Generate a fresh User access token in Graph API Explorer with ads_management and pages_show_list.',
+      code: 'TOKEN_INVALID',
+      status: 401,
+    },
+  },
+  {
+    match: (t, s) => s === 463 || t.toLowerCase().includes('session has expired') || t.toLowerCase().includes('expired'),
+    error: {
+      title: 'Token expired',
+      message: 'Access token expired.',
+      fix: 'Generate a new Meta user access token and connect again.',
+      code: 'TOKEN_EXPIRED',
+      status: 401,
+    },
+  },
+  {
+    match: (t, s) =>
+      s === 460 ||
+      s === 458 ||
+      t.toLowerCase().includes('invalid access token') ||
+      t.toLowerCase().includes('invalid oauth'),
+    error: {
+      title: 'Invalid token',
+      message: 'Meta rejected the access token.',
+      fix: 'Generate a new Meta user access token and connect again.',
+      code: 'TOKEN_INVALID',
+      status: 401,
+    },
+  },
   {
     match: (t, s) => s === 1772103 || t.includes('Instagram account is missing'),
     error: {
@@ -69,6 +105,8 @@ const RULES: Array<{
       title: 'Missing permissions',
       message: 'Your Meta token does not have permission for this action.',
       fix: 'Regenerate the system user token with ads_management, ads_read, and business_management.',
+      code: 'PERMISSION_MISSING',
+      status: 403,
     },
   },
   {
@@ -77,6 +115,8 @@ const RULES: Array<{
       title: 'Rate limited',
       message: 'Meta API rate limit reached.',
       fix: 'Wait a few minutes and retry failed ads from the job page.',
+      code: 'META_RATE_LIMITED',
+      status: 429,
     },
   },
   {
@@ -95,9 +135,17 @@ type MetaErrorBody = {
   error_user_title?: string;
   error_subcode?: number;
   code?: number;
+  type?: string;
+  fbtrace_id?: string;
+  is_transient?: boolean;
 };
 
 export function parseMetaApiError(raw: string | Error): FriendlyMetaError {
+  const structured = extractStructuredHttpError(raw);
+  if (structured) {
+    return structured;
+  }
+
   const text = typeof raw === 'string' ? raw : raw.message;
   let subcode: number | undefined;
   try {
@@ -121,6 +169,17 @@ export function parseMetaApiError(raw: string | Error): FriendlyMetaError {
       title: err?.error_user_title ?? 'Meta API error',
       message: detail,
       code: subcode ?? err?.code,
+      details: err
+        ? {
+            code: err.code,
+            type: err.type,
+            error_subcode: err.error_subcode,
+            fbtrace_id: err.fbtrace_id,
+            is_transient: err.is_transient,
+            error_user_title: err.error_user_title,
+            error_user_msg: err.error_user_msg,
+          }
+        : undefined,
     };
   } catch {
     for (const rule of RULES) {
@@ -128,4 +187,71 @@ export function parseMetaApiError(raw: string | Error): FriendlyMetaError {
     }
     return { title: 'Error', message: text };
   }
+}
+
+function extractStructuredHttpError(raw: string | Error): FriendlyMetaError | null {
+  const maybe = raw as Error & {
+    getResponse?: () => unknown;
+    getStatus?: () => number;
+  };
+  if (typeof maybe.getResponse !== 'function') return null;
+  const response = maybe.getResponse();
+  if (typeof response !== 'object' || response === null) return null;
+
+  const obj = response as {
+    message?: unknown;
+    code?: unknown;
+    details?: Record<string, unknown>;
+  };
+  const message = typeof obj.message === 'string' ? obj.message : maybe.message;
+  const code = typeof obj.code === 'string' || typeof obj.code === 'number' ? obj.code : undefined;
+  const details = obj.details;
+  return {
+    title: titleForCode(code),
+    message,
+    fix: typeof details?.fix === 'string' ? details.fix : undefined,
+    code,
+    status: typeof maybe.getStatus === 'function' ? maybe.getStatus() : undefined,
+    details,
+  };
+}
+
+function titleForCode(code: string | number | undefined): string {
+  switch (code) {
+    case 'TOKEN_EXPIRED':
+      return 'Token expired';
+    case 'TOKEN_INVALID':
+      return 'Invalid token';
+    case 'NO_INSTAGRAM':
+      return 'Instagram required';
+    case 'NO_PAGE_FOUND':
+      return 'No Facebook Page';
+    case 'PERMISSION_MISSING':
+      return 'Missing permissions';
+    case 'META_RATE_LIMITED':
+      return 'Rate limited';
+    case 'META_RESOURCE_NOT_FOUND':
+    case 'NO_AD_ACCOUNTS':
+    case 'ACCOUNT_NOT_AUTHORIZED':
+      return 'Meta asset not found';
+    case 'META_TIMEOUT':
+      return 'Meta request timed out';
+    case 'META_NETWORK_ERROR':
+      return 'Meta connection failed';
+    case 'META_GRAPH_UNAVAILABLE':
+      return 'Meta unavailable';
+    default:
+      return 'Meta API error';
+  }
+}
+
+function isAppCredentialsMismatchText(text: string): boolean {
+  const lower = text.toLowerCase();
+  return (
+    lower.includes('app_id in the input_token did not match the viewing app') ||
+    lower.includes('input_token did not match the viewing app') ||
+    lower.includes('cannot call api for app') ||
+    lower.includes('invalid client') ||
+    lower.includes('appsecret_proof')
+  );
 }

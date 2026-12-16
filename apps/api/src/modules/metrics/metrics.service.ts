@@ -4,7 +4,6 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { MetaApiService, normalizeMetaInsightsDatePreset, type MetaInsightsDatePreset, type MetaInsightsTimeRange } from '../meta/meta-api.service';
 import { parseOptionalMetaAccountDbId } from '../meta/meta-account-id.util';
 import { MetaService } from '../meta/meta.service';
-import { MetaAppCredentialsService } from '../meta/meta-app-credentials.service';
 import type { AuthUser } from '../../common/decorators/current-user.decorator';
 
 const DEMO_META_ACCOUNT_IDS = new Set(['demo-account', 'mock-ad-account']);
@@ -16,6 +15,31 @@ function parseInsightMetric(value?: string): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+/** Prefer omni_purchase / purchase / offsite_conversion.fb_pixel_purchase. */
+function parsePurchaseMetrics(row: {
+  actions?: Array<{ action_type?: string; value?: string }>;
+  action_values?: Array<{ action_type?: string; value?: string }>;
+}): { purchases: number; purchaseValue: number } {
+  const prefer = [
+    'omni_purchase',
+    'purchase',
+    'offsite_conversion.fb_pixel_purchase',
+    'web_in_store_purchase',
+  ];
+  const pick = (items?: Array<{ action_type?: string; value?: string }>) => {
+    if (!items?.length) return 0;
+    for (const type of prefer) {
+      const hit = items.find((a) => a.action_type === type);
+      if (hit) return parseInsightMetric(hit.value);
+    }
+    return 0;
+  };
+  return {
+    purchases: pick(row.actions),
+    purchaseValue: pick(row.action_values),
+  };
+}
+
 function sumInsightRows(
   rows: {
     impressions?: string;
@@ -24,6 +48,8 @@ function sumInsightRows(
     reach?: string;
     frequency?: string;
     inline_link_clicks?: string;
+    actions?: Array<{ action_type?: string; value?: string }>;
+    action_values?: Array<{ action_type?: string; value?: string }>;
   }[],
 ) {
   const impressions = rows.reduce((acc, r) => acc + parseInsightMetric(r.impressions), 0);
@@ -31,6 +57,8 @@ function sumInsightRows(
   const spend = rows.reduce((acc, r) => acc + parseInsightMetric(r.spend), 0);
   const reach = rows.reduce((acc, r) => acc + parseInsightMetric(r.reach), 0);
   const inlineLinkClicks = rows.reduce((acc, r) => acc + parseInsightMetric(r.inline_link_clicks), 0);
+  const purchases = rows.reduce((acc, r) => acc + parsePurchaseMetrics(r).purchases, 0);
+  const purchaseValue = rows.reduce((acc, r) => acc + parsePurchaseMetrics(r).purchaseValue, 0);
   const ctr = impressions > 0 ? (clicks / impressions) * 100 : 0;
   const cpc = clicks > 0 ? spend / clicks : 0;
   const cpm = impressions > 0 ? (spend / impressions) * 1000 : 0;
@@ -47,6 +75,8 @@ function sumInsightRows(
     cpm: Math.round(cpm * 100) / 100,
     frequency: Math.round(frequency * 100) / 100,
     inlineLinkClicks,
+    purchases: Math.round(purchases * 100) / 100,
+    purchaseValue: Math.round(purchaseValue * 100) / 100,
   };
 }
 
@@ -73,7 +103,6 @@ export class MetricsService {
     private prisma: PrismaService,
     private metaApi: MetaApiService,
     private metaService: MetaService,
-    private metaAppCredentials: MetaAppCredentialsService,
   ) {}
 
   async getDashboard(
@@ -83,15 +112,16 @@ export class MetricsService {
     timeRange?: MetaInsightsTimeRange,
   ) {
     const orgId = user.orgId;
+    const userId = user.id;
     const accountDbId = parseOptionalMetaAccountDbId(metaAccountId, this.logger, 'metrics.dashboard');
     datePreset = normalizeMetaInsightsDatePreset(datePreset);
-    const where: Record<string, unknown> = { organizationId: orgId };
+    const where: Record<string, unknown> = { organizationId: orgId, userId };
     if (accountDbId) where.metaAccountId = accountDbId;
 
-    const accountWhere: Record<string, unknown> = { organizationId: orgId };
+    const accountWhere: Record<string, unknown> = { organizationId: orgId, userId };
     if (accountDbId) accountWhere.id = accountDbId;
 
-    const fbWhere: Record<string, unknown> = { organizationId: orgId };
+    const fbWhere: Record<string, unknown> = { organizationId: orgId, userId };
 
     const [
       total,
@@ -122,10 +152,18 @@ export class MetricsService {
         _sum: { createdAds: true, failedAds: true, totalCreatives: true },
       }),
       this.prisma.campaign.count({
-        where: { organizationId: orgId, ...(accountDbId ? { metaAccountId: accountDbId } : {}) },
+        where: {
+          organizationId: orgId,
+          metaAccount: { userId, ...(accountDbId ? { id: accountDbId } : {}) },
+        },
       }),
       this.prisma.adSet.count({
-        where: { campaign: { organizationId: orgId, ...(accountDbId ? { metaAccountId: accountDbId } : {}) } },
+        where: {
+          campaign: {
+            organizationId: orgId,
+            metaAccount: { userId, ...(accountDbId ? { id: accountDbId } : {}) },
+          },
+        },
       }),
       this.prisma.uploadJob.findMany({
         where,
@@ -153,7 +191,6 @@ export class MetricsService {
     ]);
 
     const created = adsSum._sum.createdAds ?? 0;
-    const failedAds = adsSum._sum.failedAds ?? 0;
     const totalAds = (adsSum._sum.totalCreatives ?? 0) || 1;
     const successRate = Math.round((created / totalAds) * 100);
 
@@ -230,7 +267,7 @@ export class MetricsService {
   ) {
     const accountDbId = parseOptionalMetaAccountDbId(metaAccountDbId, this.logger, 'metrics.adInsights');
     datePreset = normalizeMetaInsightsDatePreset(datePreset);
-    const account = await this.resolveMetaAccount(user.orgId, accountDbId);
+    const account = await this.resolveMetaAccount(user.orgId, user.id, accountDbId);
     if (!account) {
       return {
         available: false as const,
@@ -241,7 +278,7 @@ export class MetricsService {
 
     let accessToken: string;
     try {
-      accessToken = await this.metaService.getAccessToken(account.id);
+      accessToken = await this.metaService.getAccessToken(account.id, user.id);
     } catch (err) {
       return {
         available: false as const,
@@ -250,20 +287,8 @@ export class MetricsService {
       };
     }
 
-    let credentials;
     try {
-      credentials = await this.metaAppCredentials.resolveForUser(user.id);
-    } catch (err) {
-      return {
-        available: false as const,
-        reason: 'CONFIG_ERROR' as const,
-        message: (err as Error).message,
-        fix: 'Add META_APP_ID and META_APP_SECRET to .env (same app as Firebase Facebook login).',
-      };
-    }
-
-    try {
-      const granted = await this.metaApi.getGrantedPermissions(accessToken, credentials);
+      const granted = await this.metaApi.getGrantedPermissions(accessToken);
       const grantedNames = granted.filter((p) => p.status === 'granted').map((p) => p.permission);
       const hasAdsScope = ADS_INSIGHTS_SCOPES.some((scope) => grantedNames.includes(scope));
       if (!hasAdsScope) {
@@ -277,18 +302,27 @@ export class MetricsService {
         };
       }
 
-      const [dailyRows, campaignRows] = await Promise.all([
+      const [dailyRows, campaignRows, adSetRows] = await Promise.all([
         this.metaApi.getAdAccountInsights(accessToken, account.metaAccountId, {
           datePreset,
           timeRange,
           timeIncrement: 1,
-          credentials,
         }),
         this.metaApi.getAdAccountCampaignInsights(accessToken, account.metaAccountId, {
           datePreset,
           timeRange,
           limit: 25,
-          credentials,
+        }),
+        this.metaApi.getAdAccountAdSetInsights(accessToken, account.metaAccountId, {
+          datePreset,
+          timeRange,
+          limit: 50,
+        }).catch((err) => {
+          this.logger.warn(
+            { err: (err as Error).message },
+            'Ad set insights unavailable; falling back to campaigns',
+          );
+          return [] as Awaited<ReturnType<MetaApiService['getAdAccountAdSetInsights']>>;
         }),
       ]);
 
@@ -300,20 +334,49 @@ export class MetricsService {
         spend: parseInsightMetric(row.spend),
         reach: parseInsightMetric(row.reach),
         inlineLinkClicks: parseInsightMetric(row.inline_link_clicks),
+        purchases: parsePurchaseMetrics(row).purchases,
+        purchaseValue: parsePurchaseMetrics(row).purchaseValue,
       }));
 
-      const campaigns = campaignRows.map((row) => ({
-        campaignId: row.campaign_id ?? '',
-        campaignName: row.campaign_name ?? 'Unknown campaign',
-        impressions: parseInsightMetric(row.impressions),
-        clicks: parseInsightMetric(row.clicks),
-        spend: parseInsightMetric(row.spend),
-        reach: parseInsightMetric(row.reach),
-        ctr: parseInsightMetric(row.ctr),
-        cpc: parseInsightMetric(row.cpc),
-        cpm: parseInsightMetric(row.cpm),
-        inlineLinkClicks: parseInsightMetric(row.inline_link_clicks),
-      }));
+      const campaigns = campaignRows.map((row) => {
+        const purchase = parsePurchaseMetrics(row);
+        return {
+          campaignId: row.campaign_id ?? '',
+          campaignName: row.campaign_name ?? 'Unknown campaign',
+          impressions: parseInsightMetric(row.impressions),
+          clicks: parseInsightMetric(row.clicks),
+          spend: parseInsightMetric(row.spend),
+          reach: parseInsightMetric(row.reach),
+          frequency: parseInsightMetric(row.frequency),
+          ctr: parseInsightMetric(row.ctr),
+          cpc: parseInsightMetric(row.cpc),
+          cpm: parseInsightMetric(row.cpm),
+          inlineLinkClicks: parseInsightMetric(row.inline_link_clicks),
+          purchases: purchase.purchases,
+          purchaseValue: purchase.purchaseValue,
+        };
+      });
+
+      const adSets = adSetRows.map((row) => {
+        const purchase = parsePurchaseMetrics(row);
+        return {
+          adSetId: row.adset_id ?? '',
+          adSetName: row.adset_name ?? 'Unknown ad set',
+          campaignId: row.campaign_id ?? '',
+          campaignName: row.campaign_name ?? '',
+          impressions: parseInsightMetric(row.impressions),
+          clicks: parseInsightMetric(row.clicks),
+          spend: parseInsightMetric(row.spend),
+          reach: parseInsightMetric(row.reach),
+          frequency: parseInsightMetric(row.frequency),
+          ctr: parseInsightMetric(row.ctr),
+          cpc: parseInsightMetric(row.cpc),
+          cpm: parseInsightMetric(row.cpm),
+          inlineLinkClicks: parseInsightMetric(row.inline_link_clicks),
+          purchases: purchase.purchases,
+          purchaseValue: purchase.purchaseValue,
+        };
+      });
 
       let pageInsights: {
         pageId: string;
@@ -329,7 +392,6 @@ export class MetricsService {
           try {
             const pageMetrics = await this.metaApi.getPageInsights(accessToken, page.pageId, {
               datePreset,
-              credentials,
             });
             pageInsights = {
               pageId: page.pageId,
@@ -356,6 +418,7 @@ export class MetricsService {
         summary,
         daily,
         campaigns,
+        adSets,
         pageInsights,
         hasActivity: summary.impressions > 0 || summary.clicks > 0 || summary.spend > 0,
         sources: {
@@ -382,7 +445,7 @@ export class MetricsService {
     }
   }
 
-  private async resolveMetaAccount(organizationId: string, metaAccountDbId?: string) {
+  private async resolveMetaAccount(organizationId: string, userId: string, metaAccountDbId?: string) {
     const select = {
       id: true,
       metaAccountId: true,
@@ -404,7 +467,7 @@ export class MetricsService {
 
     if (metaAccountDbId) {
       const account = await this.prisma.metaAccount.findFirst({
-        where: { id: metaAccountDbId, organizationId, isActive: true },
+        where: { id: metaAccountDbId, organizationId, userId, isActive: true },
         select,
       });
       return account && !DEMO_META_ACCOUNT_IDS.has(account.metaAccountId)
@@ -419,13 +482,14 @@ export class MetricsService {
       },
     });
     const selected = org?.selectedMetaAccount;
-    if (selected?.isActive && !DEMO_META_ACCOUNT_IDS.has(selected.metaAccountId)) {
+    if (selected?.isActive && selected.userId === userId && !DEMO_META_ACCOUNT_IDS.has(selected.metaAccountId)) {
       return mapAccount(selected);
     }
 
     const fallback = await this.prisma.metaAccount.findFirst({
       where: {
         organizationId,
+        userId,
         isActive: true,
         NOT: { metaAccountId: { in: [...DEMO_META_ACCOUNT_IDS] } },
       },
@@ -450,7 +514,7 @@ export class MetricsService {
 
   async getUploadMetrics(user: AuthUser, metaAccountId?: string) {
     const accountDbId = parseOptionalMetaAccountDbId(metaAccountId, this.logger, 'metrics.uploads');
-    const where: Record<string, unknown> = { organizationId: user.orgId };
+    const where: Record<string, unknown> = { organizationId: user.orgId, userId: user.id };
     if (accountDbId) where.metaAccountId = accountDbId;
 
     const [byStatus, recentFailures, avgDuration] = await Promise.all([

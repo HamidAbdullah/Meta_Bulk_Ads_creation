@@ -30,13 +30,13 @@ export class CampaignsService {
 
   async listAll(user: AuthUser, metaAccountDbId?: string) {
     const accountDbId = parseOptionalMetaAccountDbId(metaAccountDbId, this.logger, 'campaigns.list');
-    const accounts = await this.metaService.listAccounts(user.orgId, user.id);
-    const accountIds = accountDbId
-      ? accounts.filter((a) => a.id === accountDbId).map((a) => a.id)
-      : accounts.map((a) => a.id);
 
     return this.prisma.campaign.findMany({
-      where: { organizationId: user.orgId, metaAccountId: { in: accountIds } },
+      where: {
+        organizationId: user.orgId,
+        metaAccount: { userId: user.id, isActive: true },
+        ...(accountDbId ? { metaAccountId: accountDbId } : {}),
+      },
       include: {
         metaAccount: { select: { accountName: true, metaAccountId: true } },
         _count: { select: { adSets: true, uploadJobs: true } },
@@ -47,13 +47,13 @@ export class CampaignsService {
 
   async createCampaign(user: AuthUser, dto: CreateCampaignDto) {
     const account = await this.prisma.metaAccount.findFirst({
-      where: { id: dto.metaAccountId, organizationId: user.orgId, isActive: true },
+      where: { id: dto.metaAccountId, organizationId: user.orgId, userId: user.id, isActive: true },
     });
     if (!account) throw new NotFoundException('Meta account not found');
 
     const special = SPECIAL_AD_CATEGORIES.find((s) => s.value === dto.specialAdCategory);
     const metaObjective = mapObjectiveToMeta(dto.objective as CampaignObjectiveKey);
-    const token = await this.metaService.getAccessToken(account.id);
+    const token = await this.metaService.getAccessToken(account.id, user.id);
 
     const existing = await this.metaReuse.findExistingCampaign(user.orgId, account.id, dto.name);
     if (existing) {
@@ -100,12 +100,16 @@ export class CampaignsService {
         },
         syncedAt: new Date(),
       },
+      include: {
+        metaAccount: { select: { accountName: true, metaAccountId: true } },
+        _count: { select: { adSets: true, uploadJobs: true } },
+      },
     });
   }
 
   async createAdSet(user: AuthUser, dto: CreateAdSetDto) {
     const campaign = await this.prisma.campaign.findFirst({
-      where: { id: dto.campaignId, organizationId: user.orgId },
+      where: { id: dto.campaignId, organizationId: user.orgId, metaAccount: { userId: user.id } },
       include: { metaAccount: true },
     });
     if (!campaign) {
@@ -115,7 +119,7 @@ export class CampaignsService {
     const conv = CONVERSION_LOCATIONS.find((c) => c.value === dto.conversionLocation);
     if (!conv) throw new BadRequestException('Invalid conversion location');
 
-    const token = await this.metaService.getAccessToken(campaign.metaAccountId);
+    const token = await this.metaService.getAccessToken(campaign.metaAccountId, user.id);
     const budgetCents = Math.round(dto.budgetAmount * 100);
 
     const targeting = this.buildTargeting(dto.builderConfig);
@@ -179,21 +183,21 @@ export class CampaignsService {
 
   async getPixels(user: AuthUser, metaAccountDbId: string) {
     const account = await this.prisma.metaAccount.findFirst({
-      where: { id: metaAccountDbId, organizationId: user.orgId, isActive: true },
+      where: { id: metaAccountDbId, organizationId: user.orgId, userId: user.id, isActive: true },
     });
     if (!account) throw new NotFoundException('Meta account not found');
-    const token = await this.metaService.getAccessToken(account.id);
+    const token = await this.metaService.getAccessToken(account.id, user.id);
     return this.metaApi.getPixels(token, account.metaAccountId);
   }
 
   async updateCampaign(user: AuthUser, campaignId: string, dto: { name?: string; status?: 'ACTIVE' | 'PAUSED'; dailyBudget?: number }) {
     const campaign = await this.prisma.campaign.findFirst({
-      where: { id: campaignId, organizationId: user.orgId },
+      where: { id: campaignId, organizationId: user.orgId, metaAccount: { userId: user.id } },
       include: { metaAccount: true },
     });
     if (!campaign) throw new NotFoundException('Campaign not found');
 
-    const token = await this.metaService.getAccessToken(campaign.metaAccountId);
+    const token = await this.metaService.getAccessToken(campaign.metaAccountId, user.id);
     try {
       await this.metaApi.updateCampaign(token, campaign.metaCampaignId, {
         name: dto.name,
@@ -228,12 +232,12 @@ export class CampaignsService {
     },
   ) {
     const adSet = await this.prisma.adSet.findFirst({
-      where: { id: adSetId, campaign: { organizationId: user.orgId } },
+      where: { id: adSetId, campaign: { organizationId: user.orgId, metaAccount: { userId: user.id } } },
       include: { campaign: { include: { metaAccount: true } } },
     });
     if (!adSet) throw new NotFoundException('Ad set not found');
 
-    const token = await this.metaService.getAccessToken(adSet.campaign.metaAccountId);
+    const token = await this.metaService.getAccessToken(adSet.campaign.metaAccountId, user.id);
     const budgetCents = dto.budgetAmount != null ? Math.round(dto.budgetAmount * 100) : undefined;
 
     try {

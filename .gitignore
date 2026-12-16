@@ -1,11 +1,19 @@
 node_modules
+apps/api/src/generated
 apps/api/prisma/dev.db
 apps/api/prisma/dev.db-journal
 apps/api/prisma/prisma/
 dist
 .next
+# Local environment files may contain credentials. Keep only the checked-in template.
+.env
+.env.*
+!.env.example
 .env.local
 .env.*.local
+apps/*/.env
+apps/*/.env.*
+!apps/*/.env.example
 *.log
 coverage
 .turbo

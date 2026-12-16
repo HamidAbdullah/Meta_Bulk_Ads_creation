@@ -2,12 +2,43 @@ import { isMetaAccountDbId } from '@/lib/meta-account-id';
 
 /** Centralized React Query keys — include account filter for cache isolation */
 
+/** Query key prefixes cleared when switching Meta ad accounts. */
+export const ACCOUNT_SCOPED_QUERY_PREFIXES = [
+  'campaigns',
+  'meta-account-campaigns',
+  'jobs',
+  'job',
+  'creatives',
+  'dashboard',
+  'meta-pages',
+  'meta-instagram',
+  'meta-validate-launch-assets',
+  'meta-status',
+  'meta-facebook-accounts',
+  'ad-insights',
+  'briefing',
+  'growth-hub',
+  'audience-intel',
+  'creative-intel',
+  'pixels',
+  'cta-options',
+  'objective-compatibility',
+  'ad-sets',
+] as const;
+
+export function isAccountScopedQueryKey(key: readonly unknown[]): boolean {
+  const head = key[0];
+  return typeof head === 'string' && (ACCOUNT_SCOPED_QUERY_PREFIXES as readonly string[]).includes(head);
+}
+
 export const queryKeys = {
   metaAccounts: () => ['meta-accounts'] as const,
   metaStatus: () => ['meta-status'] as const,
   metaPages: (accountId: string | null) => ['meta-pages', accountId ?? 'none'] as const,
   metaInstagram: (accountId: string | null) => ['meta-instagram', accountId ?? 'none'] as const,
   campaigns: (accountId: string | null) => ['campaigns', accountId ?? 'all'] as const,
+  /** Slim campaign list for upload wizard — do not share key with `campaigns`. */
+  metaAccountCampaigns: (accountId: string) => ['meta-account-campaigns', accountId] as const,
   jobs: (accountId: string | null, page: number, status?: string, search?: string) =>
     ['jobs', accountId ?? 'all', page, status ?? 'all', search ?? ''] as const,
   creatives: (accountId: string | null, page: number, segments = 'all', dateKey = 'last_7d') =>

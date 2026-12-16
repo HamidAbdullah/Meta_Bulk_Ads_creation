@@ -34,6 +34,7 @@ export class SyncQueueOrchestratorService {
     const assetValidation = await this.metaAssetValidation.validateForLaunch(
       uploadJob.organizationId,
       uploadJob.metaAccountId,
+      uploadJob.userId,
     );
     if (!assetValidation.valid) {
       await this.prisma.uploadJob.update({

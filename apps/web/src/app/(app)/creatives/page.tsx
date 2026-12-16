@@ -129,7 +129,7 @@ export default function CreativesPage() {
     staleTime: 30_000,
   });
 
-  const items = data?.items ?? [];
+  const items = useMemo(() => data?.items ?? [], [data?.items]);
   const pages = totalPages(data?.total ?? 0, 50);
   const counts = useMemo(() => countByTab(items), [items]);
   const filtered = useMemo(() => filterCreatives(items, tab, search), [items, tab, search]);
@@ -196,7 +196,7 @@ export default function CreativesPage() {
         <EmptyState
           icon={ImageIcon}
           title="No creatives yet"
-          description="Upload a bulk job to generate ad creatives for your campaigns."
+          description="This page lists creatives from bulk upload jobs — not your full Meta Ads Library. Run a bulk upload to create and publish ad creatives."
           actionLabel="Start bulk upload"
           actionHref="/upload-job?fresh=1"
         />

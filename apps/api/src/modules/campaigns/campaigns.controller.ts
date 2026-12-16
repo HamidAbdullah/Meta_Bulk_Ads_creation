@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, Patch, Query, Param } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Post, Patch, Query, Param } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { PERMISSIONS } from '@bulk-ads/shared';
 import { CurrentUser, AuthUser } from '../../common/decorators/current-user.decorator';
@@ -41,7 +41,10 @@ export class CampaignsController {
   @Post(':campaignId/ad-sets')
   @RequirePermissions(PERMISSIONS.META_CONNECT)
   @ApiOperation({ summary: 'Create ad set on Meta' })
-  createAdSet(@CurrentUser() user: AuthUser, @Param('campaignId') _id: string, @Body() dto: CreateAdSetDto) {
+  createAdSet(@CurrentUser() user: AuthUser, @Param('campaignId') campaignId: string, @Body() dto: CreateAdSetDto) {
+    if (dto.campaignId !== campaignId) {
+      throw new BadRequestException('Route campaignId must match body campaignId');
+    }
     return this.campaignsService.createAdSet(user, dto);
   }
 

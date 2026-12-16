@@ -1,10 +1,12 @@
 import './preload-env';
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
+import { NestExpressApplication } from '@nestjs/platform-express';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { Logger } from 'nestjs-pino';
 import helmet from 'helmet';
 import * as cookieParser from 'cookie-parser';
+import { json, urlencoded, raw } from 'express';
 import { AppModule } from './app.module';
 import {
   assertProductionSecrets,
@@ -23,12 +25,31 @@ async function bootstrap() {
   assertProductionSecrets();
   assertProductionDatabaseConfig();
 
-  const app = await NestFactory.create(AppModule, { bufferLogs: true });
+  // Disable default body parsers so we can raise JSON limits.
+  // Multipart creative uploads are handled by Multer disk streaming (not JSON).
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+    bufferLogs: true,
+    bodyParser: false,
+  });
   app.useLogger(app.get(Logger));
-  app.use(helmet());
+  app.use(
+    helmet({
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+    }),
+  );
   app.use(cookieParser());
+
+  const jsonLimit = process.env.JSON_BODY_LIMIT ?? '32mb';
+  app.use('/api/v1/billing/webhooks/polar', raw({ type: 'application/json' }));
+  app.use(json({ limit: jsonLimit }));
+  app.use(urlencoded({ extended: true, limit: jsonLimit }));
+
+  const corsOrigins = (process.env.CORS_ORIGIN ?? 'http://localhost:3000')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
   app.enableCors({
-    origin: process.env.CORS_ORIGIN?.split(',') ?? ['http://localhost:3000'],
+    origin: corsOrigins,
     credentials: true,
   });
   app.useGlobalPipes(
@@ -59,6 +80,13 @@ async function bootstrap() {
   );
 
   await app.listen(port);
+
+  // Node's default requestTimeout is 300s — too short for multi-GB creative uploads.
+  const server = app.getHttpServer();
+  server.requestTimeout = 0;
+  server.headersTimeout = 0;
+  server.timeout = 0;
+
   console.log(`API running on http://localhost:${port}`);
   console.log(`Swagger: http://localhost:${port}/api/docs`);
 }
