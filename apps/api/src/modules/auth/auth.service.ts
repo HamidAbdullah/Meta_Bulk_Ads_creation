@@ -21,7 +21,10 @@ export class AuthService {
       where: { token: refreshToken },
       include: { user: { include: { role: true } } },
     });
-    if (!stored || stored.expiresAt < new Date()) {
+    if (!stored || stored.expiresAt < new Date() || stored.user.status !== 'ACTIVE') {
+      if (stored && stored.user.status !== 'ACTIVE') {
+        await this.prisma.refreshToken.delete({ where: { id: stored.id } });
+      }
       throw new UnauthorizedException('Invalid refresh token');
     }
 

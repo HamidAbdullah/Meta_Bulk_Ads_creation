@@ -18,7 +18,7 @@ export default function PrivacyPolicyPage() {
         </p>
         <h2>Information we collect</h2>
         <ul>
-          <li>Account information (email, name) when you register</li>
+          <li>Account information supplied by your Facebook identity provider</li>
           <li>Meta/Facebook OAuth tokens (encrypted at rest) to sync ad accounts</li>
           <li>Creative files uploaded for bulk ad creation</li>
           <li>Usage data and analytics (when enabled)</li>

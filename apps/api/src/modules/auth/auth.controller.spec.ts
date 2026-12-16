@@ -7,5 +7,7 @@ describe('AuthController Facebook-only surface', () => {
     expect(prototype.login).toBeUndefined();
     expect(prototype.firebaseEmailLogin).toBeUndefined();
     expect(prototype.facebookLogin).toEqual(expect.any(Function));
+    expect(prototype.deleteAccount).toEqual(expect.any(Function));
+    expect(prototype.facebookDataDeletion).toEqual(expect.any(Function));
   });
 });

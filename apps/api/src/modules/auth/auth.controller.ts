@@ -1,4 +1,4 @@
-import { Body, Controller, Get, NotFoundException, Post, Headers } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Headers, NotFoundException, Post } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { AuthService } from './auth.service';
 import { FacebookAuthService } from './facebook-auth.service';
@@ -57,5 +57,22 @@ export class AuthController {
   ) {
     const linkToUserId = this.facebookAuthService.resolveUserIdFromAuthorization(authorization);
     return this.facebookAuthService.authenticateWithFacebook(dto, linkToUserId);
+  }
+
+  @Delete('account')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Delete the current account and revoke connected Meta data' })
+  deleteAccount(@CurrentUser() user: AuthUser) {
+    return this.facebookAuthService.deleteAccount(user.id);
+  }
+
+  @Public()
+  @Post('facebook/data-deletion')
+  @ApiOperation({ summary: 'Meta signed data-deletion callback' })
+  facebookDataDeletion(@Body() body: { signed_request?: string }) {
+    if (!body.signed_request) {
+      throw new NotFoundException('signed_request is required');
+    }
+    return this.facebookAuthService.processDataDeletionCallback(body.signed_request);
   }
 }

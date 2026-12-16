@@ -2,12 +2,13 @@ import {
   BadRequestException,
   Injectable,
   Logger,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
-import { FacebookTokenStatus } from '@prisma/client';
-import { randomBytes } from 'crypto';
+import { FacebookTokenStatus, UserStatus } from '@prisma/client';
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'crypto';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MetaApiService } from '../meta/meta-api.service';
@@ -202,6 +203,107 @@ export class FacebookAuthService {
    * Verify Facebook token via Graph API, persist user + Meta assets, return app JWT.
    * @param linkToUserId When set (reconnect), attach Facebook to an existing logged-in user.
    */
+  /**
+   * Process a Meta signed_request data-deletion callback.
+   * Personal/provider data is removed while shared workspace records remain
+   * available to other organization members.
+   */
+  async processDataDeletionCallback(signedRequest: string) {
+    const facebookUserId = this.verifyMetaSignedRequest(signedRequest);
+    const confirmationCode = randomBytes(16).toString('hex');
+    const account = await this.prisma.facebookAccount.findFirst({
+      where: { facebookUserId },
+      select: { userId: true },
+    });
+
+    if (account) {
+      await this.anonymizeAndRevokeUser(account.userId, confirmationCode);
+    }
+
+    const frontendUrl =
+      this.config.get<string>('FRONTEND_URL')?.trim() || 'http://localhost:3000';
+    return {
+      url: `${frontendUrl}/data-deletion?code=${encodeURIComponent(confirmationCode)}`,
+      confirmation_code: confirmationCode,
+    };
+  }
+
+  /** Authenticated self-service deletion endpoint. */
+  async deleteAccount(userId: string) {
+    const confirmationCode = randomBytes(16).toString('hex');
+    await this.anonymizeAndRevokeUser(userId, confirmationCode);
+    return { success: true, confirmationCode };
+  }
+
+  private verifyMetaSignedRequest(signedRequest: string): string {
+    const secret = this.config.get<string>('META_APP_SECRET')?.trim();
+    if (!secret) {
+      throw new ServiceUnavailableException(
+        'Meta data deletion callback is not configured. Set META_APP_SECRET on the API server.',
+      );
+    }
+
+    const [encodedSignature, encodedPayload] = signedRequest.split('.', 2);
+    if (!encodedSignature || !encodedPayload) {
+      throw new UnauthorizedException('Invalid Meta signed_request');
+    }
+
+    const signature = Buffer.from(encodedSignature, 'base64url');
+    const expected = createHmac('sha256', secret).update(encodedPayload).digest();
+    if (signature.length !== expected.length || !timingSafeEqual(signature, expected)) {
+      throw new UnauthorizedException('Invalid Meta signed_request signature');
+    }
+
+    let payload: { algorithm?: string; user_id?: string };
+    try {
+      payload = JSON.parse(
+        Buffer.from(encodedPayload, 'base64url').toString('utf8'),
+      ) as typeof payload;
+    } catch {
+      throw new UnauthorizedException('Invalid Meta signed_request payload');
+    }
+
+    if (payload.algorithm && payload.algorithm.toUpperCase() !== 'HMAC-SHA256') {
+      throw new UnauthorizedException('Unsupported Meta signed_request algorithm');
+    }
+    if (!payload.user_id || !/^\d{5,20}$/.test(payload.user_id)) {
+      throw new UnauthorizedException('Meta signed_request user_id is missing or invalid');
+    }
+    return payload.user_id;
+  }
+
+  private async anonymizeAndRevokeUser(userId: string, confirmationCode: string): Promise<void> {
+    const tombstone = this.encryption.encrypt(`revoked:${randomUUID()}`);
+    const anonymizedEmail = `deleted-${randomUUID()}@deleted.invalid`;
+    const passwordHash = await bcrypt.hash(randomBytes(32).toString('hex'), 12);
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.refreshToken.deleteMany({ where: { userId } });
+      await tx.metaAccount.updateMany({
+        where: { userId },
+        data: { isActive: false, accessToken: tombstone, tokenExpiresAt: new Date() },
+      });
+      await tx.facebookAccount.deleteMany({ where: { userId } });
+      await tx.user.update({
+        where: { id: userId },
+        data: {
+          status: UserStatus.INACTIVE,
+          email: anonymizedEmail,
+          passwordHash,
+          firstName: null,
+          lastName: null,
+        },
+      });
+      await tx.auditLog.create({
+        data: {
+          action: 'ACCOUNT_DATA_DELETED',
+          resource: 'User',
+          metadata: { confirmationCode, source: 'facebook_data_deletion' },
+        },
+      });
+    });
+  }
+
   async authenticateWithFacebook(
     dto: FacebookAuthDto,
     linkToUserId?: string,

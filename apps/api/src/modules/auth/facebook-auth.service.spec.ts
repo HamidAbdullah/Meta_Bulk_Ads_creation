@@ -1,7 +1,7 @@
 import { FacebookAuthService } from './facebook-auth.service';
 
 describe('FacebookAuthService identity provisioning', () => {
-  function serviceWith(prisma: Record<string, unknown>) {
+  function serviceWith(prisma: Record<string, unknown>, config: Record<string, unknown> = {}) {
     return new FacebookAuthService(
       prisma as never,
       {} as never,
@@ -11,7 +11,7 @@ describe('FacebookAuthService identity provisioning', () => {
       {} as never,
       {} as never,
       {} as never,
-      {} as never,
+      config as never,
       {} as never,
     );
   }
@@ -42,5 +42,14 @@ describe('FacebookAuthService identity provisioning', () => {
     expect(userUpsert).toHaveBeenCalledWith(expect.objectContaining({
       where: { email: 'fb_67890@facebook.bulkads.local' },
     }));
+  });
+
+  it('rejects unsigned Meta data-deletion callbacks', async () => {
+    const service = serviceWith({}, {
+      get: jest.fn((key: string) => key === 'META_APP_SECRET' ? 'test-secret' : undefined),
+    });
+
+    await expect(service.processDataDeletionCallback('not-a-signed-request'))
+      .rejects.toThrow('Invalid Meta signed_request');
   });
 });

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import Link from 'next/link';
@@ -12,6 +12,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
+import { signOutFirebase } from '@/lib/firebase/facebook-auth';
+import { clearLocalSession } from '@/lib/session-cleanup';
 
 import { SettingsBillingPanel } from '@/components/adpilot/settings-billing-panel';
 
@@ -23,10 +25,30 @@ export function SettingsAdpilotPanels({
   profile: { email: string; fullName: string | null; role: string; status: string };
 }) {
   const params = useSearchParams();
+  const router = useRouter();
   const initial = (params.get('tab') as Tab) || 'profile';
   const [tab, setTab] = useState<Tab>(initial);
   const token = useAuthStore((s) => s.accessToken);
   const qc = useQueryClient();
+
+  const deleteAccount = useMutation({
+    mutationFn: () => api.delete<{ success: boolean }>('/auth/account', token!),
+    onSuccess: async () => {
+      try {
+        await signOutFirebase();
+      } catch {
+        /* The backend deletion has already revoked application sessions. */
+      }
+      try {
+        await fetch('/api/auth/firebase/session', { method: 'DELETE' });
+      } catch {
+        /* Ignore cleanup failures while leaving the application. */
+      }
+      clearLocalSession();
+      router.push('/login');
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
 
   useEffect(() => {
     const t = params.get('tab') as Tab | null;
@@ -169,6 +191,26 @@ export function SettingsAdpilotPanels({
               <Badge variant={profile.status === 'active' ? 'success' : 'warning'}>
                 {profile.status}
               </Badge>
+            </div>
+            <div className="mt-6 rounded-lg border border-destructive/30 bg-destructive/5 p-4">
+              <p className="font-medium text-destructive">Delete account</p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Revoke Facebook connections, remove personal/provider data, and disable this login.
+                Shared workspace records remain for other organization members.
+              </p>
+              <Button
+                className="mt-3"
+                size="sm"
+                variant="destructive"
+                disabled={deleteAccount.isPending || !token}
+                onClick={() => {
+                  if (window.confirm('Delete this account and revoke all connected Meta access?')) {
+                    deleteAccount.mutate();
+                  }
+                }}
+              >
+                {deleteAccount.isPending ? 'Deleting…' : 'Delete my account'}
+              </Button>
             </div>
           </CardContent>
         </Card>

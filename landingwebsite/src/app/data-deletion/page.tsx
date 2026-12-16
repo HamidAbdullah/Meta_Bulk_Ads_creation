@@ -23,16 +23,16 @@ export default function DataDeletionPage() {
         <h2>How to request deletion</h2>
         <ol>
           <li>Log in to your {siteConfig.name} account at the <Link href="/login" className="text-primary underline">app</Link>.</li>
-          <li>Disconnect Facebook/Meta from Settings → Meta connection.</li>
-          <li>Email <a href={`mailto:${siteConfig.contactEmail}`} className="text-primary underline">{siteConfig.contactEmail}</a> with subject &quot;Data Deletion Request&quot; and your account email.</li>
-          <li>We will delete your account, organization data, encrypted tokens, and uploaded creatives within 30 days.</li>
+          <li>Open Settings → Profile and choose <strong>Delete my account</strong>, then confirm the request.</li>
+          <li>For a Meta-initiated request, use the configured Meta data-deletion callback or email <a href={`mailto:${siteConfig.contactEmail}`} className="text-primary underline">{siteConfig.contactEmail}</a> with subject &quot;Data Deletion Request&quot;.</li>
+          <li>Application access is revoked immediately; support requests are completed within 30 days where manual retention review is required.</li>
         </ol>
         <h2>What we delete</h2>
         <ul className="mt-4 list-disc pl-6 space-y-2">
-          <li>User account and organization workspace</li>
+          <li>User account identity and personal profile fields</li>
           <li>Encrypted Meta/Facebook access tokens</li>
-          <li>Synced ad account, page, and campaign metadata</li>
-          <li>Uploaded creative files and job history</li>
+          <li>Facebook-linked provider and synced personal connection records</li>
+          <li>Shared workspace records remain where required for other organization members or audit obligations</li>
         </ul>
         <h2>Meta data</h2>
         <p>
