@@ -54,9 +54,9 @@ function buildFacebookProvider(
     }
   } else {
     // Keep the identity popup independent of Login for Business configuration.
-    // `email` is the only extra identity scope; public_profile is provided by
-    // Facebook Login by default.
-    provider.addScope(FIREBASE_FACEBOOK_OAUTH_SCOPES[1]);
+    // `public_profile` is supported by this Meta app. Do not request `email`:
+    // Meta rejects it as an invalid scope for the current Business Login flow.
+    provider.addScope(FIREBASE_FACEBOOK_OAUTH_SCOPES[0]);
   }
 
   return provider;

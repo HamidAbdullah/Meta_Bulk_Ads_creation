@@ -9,7 +9,7 @@ import { firebaseConfig, isFirebaseConfigured } from "./config";
  * review/configuration and can cause Meta to close the popup before Firebase
  * receives a result.
  */
-export const FIREBASE_FACEBOOK_OAUTH_SCOPES = ['public_profile', 'email'] as const;
+export const FIREBASE_FACEBOOK_OAUTH_SCOPES = ['public_profile'] as const;
 export const FIREBASE_FACEBOOK_BUSINESS_SCOPES = [...META_FACEBOOK_POPUP_SCOPES] as const;
 
 export function getFirebaseOAuthRedirectUri(): string {

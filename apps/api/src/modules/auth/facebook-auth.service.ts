@@ -37,7 +37,7 @@ import {
 } from './facebook-auth.logging';
 
 /** Identity login is intentionally separate from business asset authorization. */
-const FIREBASE_LOGIN_SCOPES = ['public_profile', 'email'] as const;
+const FIREBASE_LOGIN_SCOPES = ['public_profile'] as const;
 
 export interface FacebookAuthAdAccountSummary {
   id: string;

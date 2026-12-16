@@ -44,7 +44,8 @@ The reported `__webpack_modules__[moduleId] is not a function` error was reprodu
 
 ## Fixes implemented
 
-- Initial Facebook authentication now requests identity scopes only: `public_profile` and `email`.
+- Initial Facebook authentication now requests the supported identity scope only: `public_profile`.
+- The unsupported `email` scope was removed after Meta returned `Invalid Scopes: email`.
 - Business permissions are no longer requested silently during sign-in.
 - Business authorization remains available as a separate reconnect/asset flow; that flow can use the Login for Business `config_id` or explicit business scopes.
 - API diagnostics now report identity scopes separately from future marketing scopes.
@@ -62,13 +63,13 @@ The reported `__webpack_modules__[moduleId] is not a function` error was reprodu
 
 ## Owner actions still required
 
-1. In Meta App **2086083962035532** → Settings → Basic → App Domains, add:
+1. Meta App **2086083962035532** shows the ngrok host in App Domains. Confirm it is saved:
 
    `65b7-182-185-81-140.ngrok-free.app`
 
 2. In Firebase Authentication → Settings → Authorized domains, add the same host.
 
-3. In Meta Facebook Login settings, keep this Firebase redirect URI:
+3. In Meta Facebook Login for Business settings, add this currently missing Valid OAuth Redirect URI and save it:
 
    `https://meta-bulkads.firebaseapp.com/__/auth/handler`
 
@@ -76,7 +77,8 @@ The reported `__webpack_modules__[moduleId] is not a function` error was reprodu
 
 5. Open the public URL, click Continue with Facebook, complete consent, and confirm the dashboard loads.
 
-6. For later asset authorization, create/select the Facebook Login for Business configuration and place its non-secret `config_id` in the ignored local environment files. It is not required for the identity-only login fix.
+6. Configuration `3840494879452373` exists and is loaded in the ignored local environment files. It is used only for the later business-asset authorization flow.
+7. Open Firebase with the Google account that owns project `meta-bulkads`; the currently active account cannot view the project or its Facebook provider settings.
 
 The Meta App Secret must not be sent in chat. The secret previously exposed in an owner screenshot must be rotated and replaced in Firebase before production use.
 
