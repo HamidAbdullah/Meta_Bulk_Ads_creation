@@ -105,7 +105,7 @@ No real ads were created or published, and no production database was modified.
 
 ## Commit and PR status
 
-This report is prepared for the stabilization fix on `feature/mba-003b-live-auth`. The commit SHA will be recorded after the verified changes are committed and pushed. No merge into `main` is authorized before live acceptance.
+This report is prepared for the stabilization fix on `feature/mba-003b-live-auth`. Verified fix commit: `715e19f`. No merge into `main` is authorized before live acceptance.
 
 ## MBA-004 readiness
 
