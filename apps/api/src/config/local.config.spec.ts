@@ -1,4 +1,4 @@
-import { assertProductionSecrets } from './local.config';
+import { assertProductionSecrets, isMockMeta } from './local.config';
 
 describe('assertProductionSecrets', () => {
   const env = process.env;
@@ -37,5 +37,22 @@ describe('assertProductionSecrets', () => {
     process.env.JWT_SECRET = 'a'.repeat(32);
     process.env.TOKEN_ENCRYPTION_KEY = 'b'.repeat(32);
     expect(() => assertProductionSecrets()).not.toThrow();
+  });
+
+  it('does not allow implicit mock mode in production', () => {
+    process.env.NODE_ENV = 'production';
+    process.env.MOCK_META = 'true';
+    expect(isMockMeta()).toBe(true);
+    process.env.MOCK_META = 'false';
+    expect(isMockMeta()).toBe(false);
+  });
+
+  it('requires explicit opt-in for a system token outside production', () => {
+    process.env.NODE_ENV = 'development';
+    process.env.META_SYSTEM_USER_ACCESS_TOKEN = 'token';
+    process.env.META_ALLOW_SYSTEM_TOKEN = 'false';
+    expect(isMockMeta()).toBe(false);
+    process.env.META_ALLOW_SYSTEM_TOKEN = 'true';
+    expect(isMockMeta()).toBe(false);
   });
 });

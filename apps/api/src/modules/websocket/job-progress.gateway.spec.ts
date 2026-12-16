@@ -5,7 +5,6 @@ import { JobProgressGateway } from './job-progress.gateway';
 import { OrganizationService } from '../organization/organization.service';
 
 function mockSocket(overrides: Partial<Socket> = {}): Socket {
-  const listeners: Record<string, unknown[]> = {};
   return {
     data: {},
     join: jest.fn(),

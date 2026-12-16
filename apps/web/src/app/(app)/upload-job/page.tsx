@@ -28,6 +28,10 @@ import { UploadValidationSummary } from '@/components/upload/upload-validation-s
 import type { MetaLaunchAssetValidation } from '@/lib/meta-launch-validation-types';
 import { ApiError } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
+import { CREDIT_COSTS, publishCreditCost } from '@bulk-ads/shared';
+import { ConfirmCreditDialog, InsufficientCreditsModal } from '@/components/credits/credit-dialogs';
+import { CreditCostBadge } from '@/components/credits/credit-cost-badge';
+import { useCreditsWallet, useInvalidateCredits, formatCredits } from '@/hooks/use-credits';
 
 const STEPS = [
   'Media Type',
@@ -127,9 +131,9 @@ function UploadJobWizard() {
 
   useEffect(() => {
     if (w.step > WIZARD_MAX_STEP) {
-      w.setField('step', WIZARD_MAX_STEP);
+      useWizardStore.getState().setField('step', WIZARD_MAX_STEP);
     }
-  }, [w.step, w.setField]);
+  }, [w.step]);
 
   useEffect(() => {
     if (!w.jobId || !token) return;
@@ -148,6 +152,10 @@ function UploadJobWizard() {
   const [uploadProgress, setUploadProgress] = useState(0);
   const uploadAbortRef = useRef<AbortController | null>(null);
   const [launchAssetError, setLaunchAssetError] = useState<MetaLaunchAssetValidation | null>(null);
+  const [confirmLaunchOpen, setConfirmLaunchOpen] = useState(false);
+  const [insufficientOpen, setInsufficientOpen] = useState(false);
+  const creditsWallet = useCreditsWallet();
+  const invalidateCredits = useInvalidateCredits();
   const [syncError, setSyncError] = useState('');
   const autoSyncedCampaignsFor = useRef<string | null>(null);
   const autoSyncedAdSetsFor = useRef<string | null>(null);
@@ -266,7 +274,7 @@ function UploadJobWizard() {
       autoSyncedCampaignsFor.current = w.metaAccountId;
       syncCampaigns.mutate();
     }
-  }, [w.step, w.metaAccountId, campaignsFetched, campaigns?.length, syncCampaigns.isPending]);
+  }, [w.step, w.metaAccountId, campaignsFetched, campaigns?.length, syncCampaigns.isPending, syncCampaigns]);
 
   const syncAdSets = useMutation({
     mutationFn: () =>
@@ -281,7 +289,6 @@ function UploadJobWizard() {
   const {
     data: adSets,
     isFetched: adSetsFetched,
-    isLoading: adSetsLoading,
   } = useQuery({
     queryKey: ['ad-sets', w.campaignId],
     queryFn: () =>
@@ -314,7 +321,7 @@ function UploadJobWizard() {
       autoSyncedAdSetsFor.current = w.campaignId;
       syncAdSets.mutate();
     }
-  }, [w.step, w.campaignId, adSetsFetched, adSets?.length, syncAdSets.isPending]);
+  }, [w.step, w.campaignId, adSetsFetched, adSets?.length, syncAdSets.isPending, syncAdSets]);
 
   const selectedCampaign = campaigns?.find((c) => c.id === w.campaignId);
   const selectedAdSet = adSets?.find((a) => a.id === w.adSetId);
@@ -446,12 +453,16 @@ function UploadJobWizard() {
     mutationFn: () =>
       api.post(`/upload/jobs/${w.jobId}/launch`, { publishStatus: w.publishStatus }, token),
     onSuccess: () => {
+      invalidateCredits();
       const id = useWizardStore.getState().jobId;
       useWizardStore.getState().reset();
       setResumedJobStatus(null);
       router.push(`/jobs/${id}`);
     },
     onError: (e: Error) => {
+      if (/Insufficient credits/i.test(e.message)) {
+        setInsufficientOpen(true);
+      }
       if (e instanceof ApiError && e.details && typeof e.details === 'object') {
         const details = e.details as MetaLaunchAssetValidation;
         if (details.valid === false) {
@@ -937,6 +948,30 @@ function UploadJobWizard() {
 
             <UploadValidationSummary report={report} mediaType={w.mediaType} />
 
+            {(() => {
+              const count = report.totalCreatives ?? 0;
+              const unit =
+                w.mediaType === 'VIDEO' ? CREDIT_COSTS.videoAd : CREDIT_COSTS.imageAd;
+              const estimated = count * unit;
+              return (
+                <div className="rounded-lg border p-3 text-sm space-y-2 bg-[#1877F2]/5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium">Estimated credit cost</span>
+                    <CreditCostBadge
+                      costKey={w.mediaType === 'VIDEO' ? 'videoAd' : 'imageAd'}
+                      amount={estimated}
+                    />
+                  </div>
+                  <p className="text-muted-foreground text-xs">
+                    {count} {w.mediaType === 'VIDEO' ? 'video' : 'image'} creatives × {unit} credits
+                    {creditsWallet.data
+                      ? ` · available ${formatCredits(creditsWallet.data.available)}`
+                      : ''}
+                  </p>
+                </div>
+              );
+            })()}
+
             <div className="rounded-lg border p-3 text-sm bg-muted/20 space-y-1">
               <p>
                 <span className="text-muted-foreground">Publish:</span>{' '}
@@ -962,7 +997,14 @@ function UploadJobWizard() {
                       setFormError(data.message);
                       return;
                     }
-                    launch.mutate();
+                    const count = report.totalCreatives ?? 0;
+                    const unit = publishCreditCost(w.mediaType === 'VIDEO' ? 'VIDEO' : 'IMAGE');
+                    const estimated = count * unit;
+                    if (creditsWallet.data && creditsWallet.data.available < estimated) {
+                      setInsufficientOpen(true);
+                      return;
+                    }
+                    setConfirmLaunchOpen(true);
                   });
                 }}
                 disabled={
@@ -976,6 +1018,31 @@ function UploadJobWizard() {
                 {launch.isPending ? 'Launching…' : 'Launch bulk upload'}
               </Button>
             </div>
+
+            <ConfirmCreditDialog
+              open={confirmLaunchOpen}
+              onOpenChange={setConfirmLaunchOpen}
+              title="Confirm publish"
+              credits={
+                (report.totalCreatives ?? 0) *
+                publishCreditCost(w.mediaType === 'VIDEO' ? 'VIDEO' : 'IMAGE')
+              }
+              description="Credits will be reserved now and committed as each Meta ad succeeds. Failures are refunded."
+              confirming={launch.isPending}
+              onConfirm={() => {
+                setConfirmLaunchOpen(false);
+                launch.mutate();
+              }}
+            />
+            <InsufficientCreditsModal
+              open={insufficientOpen}
+              onOpenChange={setInsufficientOpen}
+              needed={
+                (report.totalCreatives ?? 0) *
+                publishCreditCost(w.mediaType === 'VIDEO' ? 'VIDEO' : 'IMAGE')
+              }
+              available={creditsWallet.data?.available ?? 0}
+            />
           </CardContent>
         </Card>
       )}

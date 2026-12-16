@@ -25,5 +25,7 @@ export function Textarea({ className, ...props }: React.TextareaHTMLAttributes<H
 }
 
 export function Label({ className, ...props }: React.LabelHTMLAttributes<HTMLLabelElement>) {
+  // The associated control is supplied by the caller through htmlFor/children.
+  // eslint-disable-next-line jsx-a11y/label-has-associated-control
   return <label className={cn('text-sm font-medium text-foreground', className)} {...props} />;
 }

@@ -5,24 +5,7 @@ Swagger UI: `http://localhost:4000/api/docs`
 
 ## Authentication
 
-### POST /auth/register
-```json
-{ "email": "user@example.com", "password": "securepass", "firstName": "Jane" }
-```
-
-### POST /auth/login
-```json
-{ "email": "admin@bulkads.local", "password": "Admin123!@#" }
-```
-**Response:**
-```json
-{
-  "accessToken": "eyJ...",
-  "refreshToken": "hex...",
-  "expiresIn": "15m",
-  "user": { "id": "uuid", "email": "...", "roleName": "ADMIN", "permissions": ["jobs:read", ...] }
-}
-```
+Application authentication is Facebook-only through Firebase Authentication. Email/password, registration, password reset, and other provider endpoints are intentionally not exposed.
 
 ### POST /auth/refresh
 ```json
@@ -33,19 +16,21 @@ Swagger UI: `http://localhost:4000/api/docs`
 Requires `Authorization: Bearer <token>`
 
 ### POST /auth/facebook
-Public. Verifies Facebook access token (from Firebase Facebook Provider popup) via Meta Graph API, creates/updates user, stores encrypted token, returns app JWT.
+Public. Verifies the Firebase ID token belongs to the Facebook provider, verifies the Facebook user token with Meta Graph API, provisions/updates the user by Facebook ID, stores the Meta token encrypted, and returns the app JWT.
 
 ```json
 {
-  "accessToken": "EAAG...",
+  "accessToken": "<Facebook user access token>",
   "facebookUserId": "123456789",
+  "firebaseIdToken": "<Firebase ID token>",
+  "firebaseUid": "<Firebase UID>",
   "name": "Jane Doe",
   "email": "jane@example.com",
   "pictureUrl": "https://..."
 }
 ```
 
-Optional `Authorization: Bearer <app-jwt>` to link/reconnect Facebook to an existing logged-in user.
+An existing app JWT may be supplied only for an explicit reconnect/link action. New Facebook identities are never merged into an existing account by matching email alone.
 
 **Response:** `{ accessToken, refreshToken, user, connected, facebook }`
 

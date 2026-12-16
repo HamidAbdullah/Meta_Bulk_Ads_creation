@@ -25,6 +25,7 @@ import { MetaObjectiveService } from '../meta/meta-objective.service';
 import { MetaAssetValidationService } from '../meta/meta-asset-validation.service';
 import { JobLogService } from '../jobs/job-log.service';
 import { LaunchJobDto } from './dto/launch-job.dto';
+import { CreditsService } from '../billing/credits.service';
 
 const LAUNCHABLE_STATUSES: JobStatus[] = [
   JobStatus.PENDING,
@@ -56,6 +57,7 @@ export class UploadService {
     private metaObjectiveService: MetaObjectiveService,
     private metaAssetValidation: MetaAssetValidationService,
     private jobLog: JobLogService,
+    private credits: CreditsService,
   ) {}
 
   async validateUpload(
@@ -261,6 +263,14 @@ export class UploadService {
       });
     }
 
+    await this.credits.assertFeature(user.orgId, 'bulkPublish');
+    const reserve = await this.credits.reserveForJob({
+      organizationId: user.orgId,
+      jobId,
+      creativeCount: groupCount,
+      mediaType: job.mediaType,
+    });
+
     await this.prisma.uploadJob.update({
       where: { id: jobId },
       data: {
@@ -275,13 +285,20 @@ export class UploadService {
           step: 'launching',
           launchedAt: new Date().toISOString(),
           publishStatus: dto.publishStatus,
+          creditsReserved: reserve.reserved,
+          creditUnitCost: reserve.unitCost,
         },
       },
     });
 
     await this.jobLog.log(jobId, 'Launch queued', {
       category: 'launch',
-      metadata: { publishStatus: dto.publishStatus, creativeGroups: groupCount },
+      metadata: {
+        publishStatus: dto.publishStatus,
+        creativeGroups: groupCount,
+        creditsReserved: reserve.reserved,
+        creditUnitCost: reserve.unitCost,
+      },
     });
 
     try {
@@ -289,6 +306,7 @@ export class UploadService {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.logger.error({ jobId, err: message }, 'Queue orchestration failed');
+      await this.credits.refundJobRemainder({ organizationId: user.orgId, jobId });
       await this.prisma.uploadJob.update({
         where: { id: jobId },
         data: {
@@ -314,7 +332,7 @@ export class UploadService {
       'Launch succeeded',
     );
 
-    return { jobId, status: JobStatus.QUEUED, creativeGroups: groupCount };
+    return { jobId, status: JobStatus.QUEUED, creativeGroups: groupCount, creditsReserved: reserve.reserved };
   }
 
   async saveDraftCheckpoint(

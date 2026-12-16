@@ -7,7 +7,7 @@
     "dev:next": "next dev -p 3000",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "eslint . --max-warnings=0"
   },
   "dependencies": {
     "@bulk-ads/shared": "workspace:*",

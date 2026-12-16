@@ -12,6 +12,7 @@ import { FirebaseIdTokenService } from './firebase-id-token.service';
 import { FacebookTokenValidationService } from './facebook-token-validation.service';
 
 import { AuthTokenService } from './auth-token.service';
+import { BillingModule } from '../billing/billing.module';
 
 @Module({
   imports: [
@@ -25,6 +26,7 @@ import { AuthTokenService } from './auth-token.service';
     }),
     AuditModule,
     MetaModule,
+    BillingModule,
   ],
   controllers: [AuthController],
   providers: [

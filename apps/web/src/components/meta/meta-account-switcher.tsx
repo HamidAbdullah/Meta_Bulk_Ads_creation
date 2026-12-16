@@ -55,9 +55,9 @@ export function MetaAccountSwitcher({ className }: { className?: string }) {
       )}
       <div className="flex items-center gap-2 rounded-xl border border-border/60 bg-card/80 backdrop-blur px-3 py-1.5 shadow-sm transition-shadow hover:shadow-md">
         <Building2 className="h-4 w-4 text-[#1877F2] shrink-0" />
-        <label className="sr-only">Filter by ad account</label>
+        <label htmlFor="meta-account-filter" className="sr-only">Filter by ad account</label>
         <div className="relative min-w-[140px] max-w-[220px]">
-          <select
+          <select id="meta-account-filter"
             className="appearance-none w-full bg-transparent pr-7 text-sm font-medium truncate cursor-pointer focus:outline-none disabled:opacity-60"
             value={filterAccountId ?? 'all'}
             onChange={(e) => selectFilter.mutate(e.target.value)}

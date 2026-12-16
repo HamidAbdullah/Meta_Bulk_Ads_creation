@@ -1,8 +1,8 @@
 import { envFilePaths } from './config/env.config';
+import { config as loadDotenv } from 'dotenv';
 
 if (process.env.NODE_ENV !== 'production') {
-  const { config } = require('dotenv') as typeof import('dotenv');
   for (const path of envFilePaths()) {
-    config({ path, override: true });
+    loadDotenv({ path, override: true });
   }
 }

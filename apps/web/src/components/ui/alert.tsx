@@ -25,6 +25,8 @@ function Alert({
 }
 
 function AlertTitle({ className, ...props }: React.HTMLAttributes<HTMLHeadingElement>) {
+  // The title content is supplied by the caller through props.
+  // eslint-disable-next-line jsx-a11y/heading-has-content
   return <h5 className={cn('mb-1 font-medium leading-none tracking-tight', className)} {...props} />;
 }
 

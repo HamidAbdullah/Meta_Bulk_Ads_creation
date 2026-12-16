@@ -20,7 +20,6 @@ import {
   Menu,
   X,
   Sparkles,
-  TrendingUp,
   Palette,
   Target,
 } from 'lucide-react';
@@ -31,6 +30,8 @@ import { signOutFirebase } from '@/lib/firebase/facebook-auth';
 import { isFirebaseConfigured } from '@/lib/firebase/config';
 import { useTheme } from '@/components/theme-provider';
 import { MetaAccountSwitcher } from '@/components/meta/meta-account-switcher';
+import { CreditsWidget } from '@/components/credits/credits-widget';
+import { CompactCreditsBadge } from '@/components/credits/compact-credits-badge';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { getDisplayEmail } from '@/lib/display-identity';
@@ -50,18 +51,20 @@ export type AppShellUser = {
 
 type NavItem = { href: string; label: string; icon: LucideIcon };
 
-const intelligenceNav: NavItem[] = [
-  { href: '/dashboard', label: 'Briefing', icon: LayoutDashboard },
-  { href: '/intelligence', label: 'Growth Hub', icon: TrendingUp },
-  { href: '/audience-intelligence', label: 'Audience', icon: Target },
-  { href: '/creative-intelligence', label: 'Creative', icon: Palette },
+/** PDD §4 information architecture */
+const primaryNav: NavItem[] = [
+  { href: '/home', label: 'Home', icon: LayoutDashboard },
+  { href: '/recommendations', label: 'Recommendations', icon: Sparkles },
+  { href: '/creatives-intel', label: 'Creatives', icon: Palette },
+  { href: '/audiences', label: 'Audiences', icon: Target },
+  { href: '/launch', label: 'Launch', icon: Zap },
+  { href: '/pulse', label: 'Pulse', icon: Activity },
 ];
 
 const workflowNav: NavItem[] = [
   { href: '/campaigns', label: 'Campaigns', icon: Megaphone },
-  { href: '/upload-job', label: 'Bulk upload', icon: Zap },
   { href: '/jobs', label: 'Upload jobs', icon: Upload },
-  { href: '/creatives', label: 'Creatives', icon: ImageIcon },
+  { href: '/creatives', label: 'Creative library', icon: ImageIcon },
   { href: '/meta-assets', label: 'Meta assets', icon: Layers },
 ];
 
@@ -126,6 +129,8 @@ function SidebarFooter({
     <div className="shrink-0 border-t border-border/60 p-4 space-y-2 bg-card/60 backdrop-blur">
       {facebook?.pictureUrl ? (
         <div className="flex items-center gap-2.5 px-1 py-1">
+          {/* Remote user avatar URL is not known at build time for next/image. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={facebook.pictureUrl} alt="" className="h-9 w-9 rounded-full ring-2 ring-[#1877F2]/15" />
           <div className="min-w-0 flex-1">
             <p className="text-xs font-semibold truncate">{facebook.name ?? 'Facebook'}</p>
@@ -185,21 +190,29 @@ export function AppShell({
     (href: string) => {
       if (!token) return;
       const stale = 120_000;
-      if (href === '/dashboard') {
+      if (href === '/home' || href === '/dashboard') {
         void qc.prefetchQuery({
-          queryKey: queryKeys.briefing(filterAccountId, defaultPreset),
+          queryKey: ['adpilot-home', filterAccountId, defaultPreset],
           queryFn: () =>
             api.get(
-              withMetaAccountParam('/intelligence/briefing', filterAccountId, {
+              withMetaAccountParam('/adpilot/home', filterAccountId, {
                 datePreset: defaultPreset,
               }),
               token,
             ),
           staleTime: stale,
         });
+      }
+      if (href === '/recommendations') {
         void qc.prefetchQuery({
-          queryKey: queryKeys.dashboard(filterAccountId),
-          queryFn: () => api.get(withMetaAccountParam('/metrics/dashboard', filterAccountId), token),
+          queryKey: ['adpilot-recommendations', 'pending', 'all', filterAccountId],
+          queryFn: () =>
+            api.get(
+              withMetaAccountParam('/adpilot/recommendations', filterAccountId, {
+                status: 'pending',
+              }),
+              token,
+            ),
           staleTime: stale,
         });
       }
@@ -287,20 +300,20 @@ export function AppShell({
   };
 
   const pageLabel =
-    [...intelligenceNav, ...workflowNav].find(
+    [...primaryNav, ...workflowNav].find(
       (n) => pathname === n.href || pathname.startsWith(`${n.href}/`),
-    )?.label ?? 'BulkAds Studio';
+    )?.label ?? 'AdPilot';
 
   const sidebarContent = (
     <>
       <div className="shrink-0 px-5 py-5 border-b border-border/60">
-        <Link href="/dashboard" className="flex items-center gap-2.5" onClick={() => setMobileOpen(false)}>
+        <Link href="/home" className="flex items-center gap-2.5" onClick={() => setMobileOpen(false)}>
           <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-[#1877F2] to-[#0d5bb8] flex items-center justify-center text-white font-bold text-sm shadow-lg shadow-[#1877F2]/20">
-            B
+            A
           </div>
           <div>
-            <p className="font-semibold text-sm leading-tight">BulkAds Studio</p>
-            <p className="text-[10px] text-muted-foreground">AI Marketing Intelligence</p>
+            <p className="font-semibold text-sm leading-tight">AdPilot</p>
+            <p className="text-[10px] text-muted-foreground">Meta ads command center</p>
           </div>
         </Link>
       </div>
@@ -308,10 +321,10 @@ export function AppShell({
       <nav className="flex-1 min-h-0 overflow-y-auto p-3 space-y-1">
         <div className="pb-1 px-3 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
           <Sparkles className="h-3 w-3" />
-          Intelligence
+          Command center
         </div>
         <NavLinks
-          items={intelligenceNav}
+          items={primaryNav}
           pathname={pathname}
           onNavigate={() => setMobileOpen(false)}
           prefetchRoute={prefetchRoute}
@@ -331,12 +344,12 @@ export function AppShell({
           Quick actions
         </div>
         <Link
-          href="/campaigns/new"
+          href="/launch"
           onClick={() => setMobileOpen(false)}
           className="flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm text-muted-foreground hover:bg-muted/80 transition-colors"
         >
           <Plus className="h-4 w-4" />
-          Create campaign
+          New launch
         </Link>
         {isAdmin && (
           <>
@@ -415,7 +428,13 @@ export function AppShell({
             </Button>
             <p className="text-sm font-medium truncate">{pageLabel}</p>
           </div>
-          <MetaAccountSwitcher />
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <CompactCreditsBadge className="md:hidden shrink-0" />
+            <div className="hidden md:block">
+              <CreditsWidget />
+            </div>
+            <MetaAccountSwitcher />
+          </div>
         </header>
         <div className="flex-1 max-w-[1600px] mx-auto w-full p-4 sm:p-6 lg:p-8">{children}</div>
       </main>

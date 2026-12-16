@@ -9,6 +9,7 @@ type FirebaseLookupUser = {
   displayName?: string;
   disabled?: boolean;
   emailVerified?: boolean;
+  providerUserInfo?: Array<{ providerId?: string }>;
 };
 
 type FirebaseLookupResponse = {
@@ -21,6 +22,7 @@ export type VerifiedFirebaseUser = {
   email: string | null;
   displayName: string | null;
   emailVerified: boolean;
+  signInProvider: 'facebook.com';
 };
 
 export class FirebaseSessionError extends Error {
@@ -96,11 +98,16 @@ export async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedFi
     throw new FirebaseSessionError('Firebase user is unavailable');
   }
 
+  if (!user.providerUserInfo?.some((provider) => provider.providerId === 'facebook.com')) {
+    throw new FirebaseSessionError('Facebook authentication is required', 403);
+  }
+
   return {
     uid: user.localId,
     email: user.email ?? null,
     displayName: user.displayName ?? null,
     emailVerified: Boolean(user.emailVerified),
+    signInProvider: 'facebook.com',
   };
 }
 

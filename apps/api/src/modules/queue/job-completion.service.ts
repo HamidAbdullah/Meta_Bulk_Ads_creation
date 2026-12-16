@@ -4,6 +4,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { JobProgressGateway } from '../websocket/job-progress.gateway';
 import { JobLogService } from '../jobs/job-log.service';
 import { loadJobProgress } from '../jobs/job-progress.util';
+import { CreditsService } from '../billing/credits.service';
 
 @Injectable()
 export class JobCompletionService {
@@ -13,6 +14,7 @@ export class JobCompletionService {
     private prisma: PrismaService,
     private progressGateway: JobProgressGateway,
     private jobLog: JobLogService,
+    private credits: CreditsService,
   ) {}
 
   async recordFailure(
@@ -80,6 +82,13 @@ export class JobCompletionService {
         totalCreatives: job.totalCreatives,
       },
     });
+
+    if (job.organizationId) {
+      await this.credits.refundJobRemainder({
+        organizationId: job.organizationId,
+        jobId,
+      });
+    }
 
     this.logger.log({
       jobId,

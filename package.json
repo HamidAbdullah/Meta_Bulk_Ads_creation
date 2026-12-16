@@ -12,7 +12,7 @@
     "local:setup": "pnpm db:up && pnpm db:wait && pnpm --filter @bulk-ads/shared build && pnpm db:deploy && pnpm db:seed",
     "local:dev": "pnpm local:setup && pnpm dev",
     "build": "pnpm -r build",
-    "lint": "pnpm -r lint",
+    "lint": "pnpm --filter @bulk-ads/api lint && pnpm --filter @bulk-ads/web lint && pnpm --filter @bulk-ads/shared lint && pnpm --dir landingwebsite lint",
     "test": "pnpm -r test",
     "db:up": "docker compose up -d postgres",
     "db:down": "docker compose stop postgres",

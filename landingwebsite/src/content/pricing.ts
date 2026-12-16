@@ -6,6 +6,7 @@ export const pricingPlans = [
     period: 'month',
     description: 'For solo marketers testing bulk workflows.',
     stripePriceId: null as string | null,
+    polarProductId: null as string | null,
     cta: 'Start Free Trial',
     highlighted: false,
     features: [

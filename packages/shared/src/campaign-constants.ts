@@ -120,7 +120,7 @@ export function resolveAdSetMetaParams(input: {
   const hasPixel = Boolean(input.pixelId?.trim() && input.conversionEvent?.trim());
 
   let optimizationGoal: string = loc.optimizationGoal;
-  let destinationType: string | undefined = isOutcome ? undefined : loc.destinationType;
+  const destinationType: string | undefined = isOutcome ? undefined : loc.destinationType;
 
   let promotedObject: { pixel_id: string; custom_event_type: string } | undefined;
   if (hasPixel) {

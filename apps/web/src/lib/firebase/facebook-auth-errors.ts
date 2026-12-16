@@ -1,4 +1,3 @@
-import { FirebaseError } from 'firebase/app';
 import { isInvalidScopeError as detectInvalidScope } from './facebook-auth-errors.util';
 import { normalizeAuthError } from './auth-error.util';
 

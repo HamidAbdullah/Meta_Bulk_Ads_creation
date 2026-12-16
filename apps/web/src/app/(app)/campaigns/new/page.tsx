@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -19,7 +19,6 @@ import {
 } from '@bulk-ads/shared';
 import { ADSET_BUDGET_SHARING_OPTIONS } from '@/lib/campaign-ui';
 import { api } from '@/lib/api';
-import { queryKeys } from '@/lib/query-keys';
 import { useAuthStore } from '@/stores/auth-store';
 import { useMetaStore } from '@/stores/meta-store';
 import { Button } from '@/components/ui/button';
@@ -56,6 +55,7 @@ type FormValues = z.infer<typeof schema>;
 
 export default function CampaignBuilderPage() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const token = useAuthStore((s) => s.accessToken);
   const filterAccountId = useMetaStore((s) => s.filterAccountId);
   const qc = useQueryClient();
@@ -100,6 +100,18 @@ export default function CampaignBuilderPage() {
       accounts[0];
     if (preferred) form.setValue('metaAccountId', preferred.id);
   }, [accounts, filterAccountId, form, metaAccountId]);
+
+  useEffect(() => {
+    const requestedAccountId = searchParams.get('metaAccountId');
+    const shouldCreateAdSet = searchParams.get('createAdSet');
+
+    if (requestedAccountId) {
+      form.setValue('metaAccountId', requestedAccountId);
+    }
+    if (shouldCreateAdSet === '1' || shouldCreateAdSet === 'true') {
+      form.setValue('createAdSet', true);
+    }
+  }, [form, searchParams]);
 
   const { data: pixels } = useQuery({
     queryKey: ['pixels', metaAccountId],

@@ -117,6 +117,7 @@ export default function CampaignsPage() {
     isFetched,
     data?.length,
     syncCampaigns.isPending,
+    syncCampaigns,
   ]);
 
   const sortedData = useMemo(() => {

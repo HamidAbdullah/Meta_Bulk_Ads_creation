@@ -123,7 +123,7 @@ Meta_Bulk_Ads_creation/
 
 | Module | Kaam |
 |--------|------|
-| `AuthModule` | Email/password + Facebook/Firebase login, JWT |
+| `AuthModule` | Facebook/Firebase login, JWT |
 | `UsersModule` | User management |
 | `OrganizationModule` | Multi-tenant orgs, memberships |
 | `MetaModule` | Facebook connect, ad accounts, pages, asset sync |
@@ -148,7 +148,7 @@ Meta_Bulk_Ads_creation/
 
 | Model | Purpose |
 |-------|---------|
-| `User` | App users (email/password ya Facebook se) |
+| `User` | App users provisioned from verified Facebook identities |
 | `Role`, `Permission` | RBAC (SUPER_ADMIN, OPERATOR, etc.) |
 | `Organization`, `OrganizationMember` | Multi-tenant workspaces |
 | `FacebookAccount` | Encrypted Facebook access tokens |
@@ -170,9 +170,8 @@ pnpm db:seed        # Seed roles, permissions, admin user
 pnpm db:validate    # Check DB connectivity
 ```
 
-**Default admin (seed se):**
-- Email: `admin@bulkads.local`
-- Password: `Admin123!@#`
+**Administrator provisioning:**
+The seed creates roles and an administrative record with an unreachable random legacy password value. There is no password login endpoint; provision the administrator through the owner-approved Facebook identity process.
 
 **Important:** `DATABASE_URL` aur `DIRECT_DATABASE_URL` **same database** (`bulkads`) point karein. Agar alag hon to migrations ek DB par chalengi aur app doosri use karega.
 
@@ -180,16 +179,13 @@ pnpm db:validate    # Check DB connectivity
 
 ## 6. Authentication — Do Tareeqe
 
-### A) Email / Password
+### A) Facebook-only application authentication
 
-```
-User → POST /api/v1/auth/login → API validates bcrypt → JWT + refresh token
-```
+Email/password, registration, password reset, and alternate provider endpoints are disabled. Existing user rows are preserved, but only a verified Firebase Facebook identity can create an application session.
 
 | Endpoint | Method | Description |
 |----------|--------|-------------|
-| `/auth/register` | POST | Naya user + default org |
-| `/auth/login` | POST | Email/password login |
+| `/auth/facebook` | POST | Verify Firebase Facebook identity and issue app tokens |
 | `/auth/refresh` | POST | Access token renew |
 | `/auth/logout` | POST | Refresh token invalidate |
 | `/auth/me` | GET | Current user profile |
@@ -425,7 +421,7 @@ curl http://localhost:4000/api/v1/auth/facebook/debug
 
 Response mein `oauthReady`, `issues`, `firebaseConfigured` check karo.
 
-### Step 7: MOCK_META Mode (Facebook ke bina test)
+### Step 7: MOCK_META Mode (Meta API only)
 
 Agar abhi Meta app setup nahi karna:
 ```env
@@ -433,7 +429,7 @@ MOCK_META=true
 LOCAL_DEV=true
 SYNC_QUEUE=true
 ```
-Is mode mein Facebook popup skip ho sakta hai aur demo data use hota hai. Real Meta ads ke liye `MOCK_META=false` karo.
+This mode mocks Meta asset/API calls only. It never bypasses Firebase Facebook provider verification and does not provide demo authentication. Use `MOCK_META=false` before any authorized live Meta test.
 
 ---
 
@@ -442,7 +438,7 @@ Is mode mein Facebook popup skip ho sakta hai aur demo data use hota hai. Real M
 ### User Journey
 
 ```
-1. Login (Facebook ya email)
+1. Login with Facebook
 2. /upload-job → New job create
 3. Campaign + Ad Set select/create
 4. Creative folder upload (ZIP ya folders)
@@ -501,7 +497,7 @@ COMPLETED / PARTIALLY_FAILED / FAILED
 
 | Route | Access | Description |
 |-------|--------|-------------|
-| `/login` | Public | Email + Facebook login |
+| `/login` | Public | Facebook-only login |
 | `/dashboard` | Auth | Metrics overview |
 | `/campaigns` | Auth | Campaign list |
 | `/campaigns/new` | Auth | New campaign |
@@ -637,10 +633,9 @@ pnpm db:seed              # Re-seed
 pnpm --filter @bulk-ads/api org:migrate   # Org tenancy backfill
 ```
 
-### Default Login (seed ke baad)
+### Administrator provisioning
 
-- **Email:** `admin@bulkads.local`
-- **Password:** `Admin123!@#`
+The seed creates roles and an administrative record with an unreachable random legacy password value; there is no password login endpoint. The owner must provision the administrator’s Facebook identity through the approved database/operations process after Facebook login. Never use demo credentials.
 
 ---
 

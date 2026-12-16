@@ -7,10 +7,13 @@ import { LayoutDashboard, Plus, RefreshCw } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useAuthStore } from '@/stores/auth-store';
 import { useJobProgress } from '@/hooks/use-job-progress';
+import { useInvalidateCredits } from '@/hooks/use-credits';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
 import { Badge } from '@/components/ui/badge';
+import type { JobCreditStats } from '@bulk-ads/shared';
+import { formatCredits } from '@/hooks/use-credits';
 
 type AssetRow = {
   id: string;
@@ -91,6 +94,7 @@ export default function JobDetailPage({ params }: { params: Promise<{ id: string
   const token = useAuthStore((s) => s.accessToken);
   const qc = useQueryClient();
   const progress = useJobProgress(id);
+  const invalidateCredits = useInvalidateCredits();
 
   const { data: job, isFetching, refetch } = useQuery({
     queryKey: ['job', id],
@@ -106,14 +110,35 @@ export default function JobDetailPage({ params }: { params: Promise<{ id: string
     retry: 2,
   });
 
+  const { data: jobCredits } = useQuery({
+    queryKey: ['job-credits', id],
+    queryFn: () => api.get<JobCreditStats>(`/billing/credits/jobs/${id}`, token),
+    enabled: Boolean(token && id),
+    refetchInterval: () => {
+      const status = job?.status;
+      if (!status || ['COMPLETED', 'FAILED', 'PARTIALLY_FAILED', 'CANCELLED'].includes(status)) {
+        return false;
+      }
+      return 4000;
+    },
+  });
+
   const cancel = useMutation({
     mutationFn: () => api.post(`/jobs/${id}/cancel`, undefined, token),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['job', id] }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['job', id] });
+      void qc.invalidateQueries({ queryKey: ['job-credits', id] });
+      invalidateCredits();
+    },
   });
 
   const retry = useMutation({
     mutationFn: () => api.post(`/jobs/${id}/retry`, undefined, token),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['job', id] }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['job', id] });
+      void qc.invalidateQueries({ queryKey: ['job-credits', id] });
+      invalidateCredits();
+    },
   });
 
   const assetTotalsFromJob = (() => {
@@ -307,6 +332,34 @@ export default function JobDetailPage({ params }: { params: Promise<{ id: string
           </div>
         </CardContent>
       </Card>
+
+      {jobCredits ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Credits</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm">
+              <div>
+                <p className="text-xs text-muted-foreground">Estimated</p>
+                <p className="text-lg font-semibold tabular-nums">{formatCredits(jobCredits.estimated)}</p>
+              </div>
+              <div>
+                <p className="text-xs text-muted-foreground">Reserved</p>
+                <p className="text-lg font-semibold tabular-nums">{formatCredits(jobCredits.reserved)}</p>
+              </div>
+              <div>
+                <p className="text-xs text-muted-foreground">Consumed</p>
+                <p className="text-lg font-semibold tabular-nums">{formatCredits(jobCredits.consumed)}</p>
+              </div>
+              <div>
+                <p className="text-xs text-muted-foreground">Refunded</p>
+                <p className="text-lg font-semibold tabular-nums">{formatCredits(jobCredits.refunded)}</p>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      ) : null}
 
       {job?.creativeGroups && job.creativeGroups.length > 0 && (
         <Card>

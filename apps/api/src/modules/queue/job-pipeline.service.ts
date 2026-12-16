@@ -12,6 +12,7 @@ import { loadJobProgress } from '../jobs/job-progress.util';
 import { JobLogService } from '../jobs/job-log.service';
 import { parseMetaApiError } from '@bulk-ads/shared';
 import { describePlacementCreativeAssets } from '../meta/meta-creative.builder';
+import { CreditsService } from '../billing/credits.service';
 
 @Injectable()
 export class JobPipelineService {
@@ -26,6 +27,7 @@ export class JobPipelineService {
     private config: ConfigService,
     private progressGateway: JobProgressGateway,
     private jobLog: JobLogService,
+    private credits: CreditsService,
   ) {}
 
   async processCreativeGroup(jobId: string, creativeGroupId: string): Promise<void> {
@@ -312,6 +314,16 @@ export class JobPipelineService {
     });
 
     await this.prisma.uploadJob.update({ where: { id: jobId }, data: { createdAds: { increment: 1 } } });
+
+    if (uploadJob.organizationId) {
+      await this.credits.commitCreative({
+        organizationId: uploadJob.organizationId,
+        jobId,
+        creativeGroupId,
+        mediaType: uploadJob.mediaType,
+      });
+    }
+
     await this.emitProgress(jobId);
     await this.checkJobCompletion(jobId);
   }
@@ -348,6 +360,18 @@ export class JobPipelineService {
         where: { id: jobId },
         data: { status, completedAt: new Date() },
       });
+      if (job.organizationId && job.failedAds > 0) {
+        await this.credits.refundJobRemainder({
+          organizationId: job.organizationId,
+          jobId,
+        });
+      } else if (job.organizationId && status === JobStatus.COMPLETED) {
+        // Release any dust left in reserved from rounding/idempotency.
+        await this.credits.refundJobRemainder({
+          organizationId: job.organizationId,
+          jobId,
+        });
+      }
       const progress = await loadJobProgress(this.prisma, jobId);
       if (progress) this.progressGateway.emitProgress(jobId, progress);
     }

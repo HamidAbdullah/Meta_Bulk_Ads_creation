@@ -6,7 +6,7 @@ import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { Logger } from 'nestjs-pino';
 import helmet from 'helmet';
 import * as cookieParser from 'cookie-parser';
-import { json, urlencoded } from 'express';
+import { json, urlencoded, raw } from 'express';
 import { AppModule } from './app.module';
 import {
   assertProductionSecrets,
@@ -32,15 +32,24 @@ async function bootstrap() {
     bodyParser: false,
   });
   app.useLogger(app.get(Logger));
-  app.use(helmet());
+  app.use(
+    helmet({
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+    }),
+  );
   app.use(cookieParser());
 
   const jsonLimit = process.env.JSON_BODY_LIMIT ?? '32mb';
+  app.use('/api/v1/billing/webhooks/polar', raw({ type: 'application/json' }));
   app.use(json({ limit: jsonLimit }));
   app.use(urlencoded({ extended: true, limit: jsonLimit }));
 
+  const corsOrigins = (process.env.CORS_ORIGIN ?? 'http://localhost:3000')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
   app.enableCors({
-    origin: process.env.CORS_ORIGIN?.split(',') ?? ['http://localhost:3000'],
+    origin: corsOrigins,
     credentials: true,
   });
   app.useGlobalPipes(

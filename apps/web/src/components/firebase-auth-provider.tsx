@@ -20,6 +20,11 @@ export function FirebaseAuthProvider({ children }: { children: React.ReactNode }
           return;
         }
 
+        if (!user.providerData.some((provider) => provider.providerId === 'facebook.com')) {
+          await fetch(appPath('/api/auth/firebase/session'), { method: 'DELETE' });
+          return;
+        }
+
         const idToken = await user.getIdToken();
         await fetch(appPath('/api/auth/firebase/session'), {
           method: 'POST',

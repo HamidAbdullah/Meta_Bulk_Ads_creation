@@ -1,16 +1,78 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import { Check } from 'lucide-react';
 import { motion } from 'framer-motion';
-import { pricingPlans } from '@/content/pricing';
+import { pricingPlans, type PlanId } from '@/content/pricing';
 import { Button } from '@/components/ui/button';
 import { appLoginUrl } from '@/lib/utils';
 import { LeadForm } from '@/components/marketing/lead-form';
 
+type LivePlan = {
+  id: string;
+  name: string;
+  price: number;
+  priceCents: number | null;
+  currency: string;
+  period: string;
+  description: string;
+  priceSource?: 'polar' | 'fallback';
+};
+
+function formatPrice(plan: { price: number; priceCents: number | null; currency: string }) {
+  const amount = plan.priceCents != null ? plan.priceCents / 100 : plan.price;
+  try {
+    return new Intl.NumberFormat(undefined, {
+      style: 'currency',
+      currency: plan.currency || 'USD',
+      maximumFractionDigits: amount % 1 === 0 ? 0 : 2,
+    }).format(amount);
+  } catch {
+    return `$${amount}`;
+  }
+}
+
 export function PricingCards() {
+  const [live, setLive] = useState<LivePlan[] | null>(null);
+
+  useEffect(() => {
+    const apiBase =
+      process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, '') || 'http://localhost:4000/api/v1';
+    let cancelled = false;
+    void fetch(`${apiBase}/billing/plans`)
+      .then(async (res) => {
+        if (!res.ok) return null;
+        const payload = (await res.json()) as { plans?: LivePlan[] } | LivePlan[];
+        return Array.isArray(payload) ? payload : payload.plans ?? null;
+      })
+      .then((data) => {
+        if (!cancelled && Array.isArray(data) && data.length > 0) setLive(data);
+      })
+      .catch(() => {
+        /* keep static fallback */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const cards = pricingPlans.map((plan) => {
+    const synced = live?.find((p) => p.id === plan.id);
+    return {
+      ...plan,
+      name: synced?.name ?? plan.name,
+      description: synced?.description ?? plan.description,
+      price: synced?.price ?? plan.price,
+      priceCents: synced?.priceCents ?? (plan.price > 0 ? plan.price * 100 : 0),
+      currency: synced?.currency ?? 'USD',
+      period: synced?.period ?? plan.period,
+      priceSource: synced?.priceSource ?? 'fallback',
+    };
+  });
+
   return (
     <div className="grid gap-6 lg:grid-cols-4">
-      {pricingPlans.map((plan, i) => (
+      {cards.map((plan, i) => (
         <motion.div
           key={plan.id}
           initial={{ opacity: 0, y: 20 }}
@@ -28,10 +90,15 @@ export function PricingCards() {
               Most popular
             </span>
           ) : null}
-          <h3 className="text-lg font-semibold">{plan.name}</h3>
+          <div className="flex items-start justify-between gap-2">
+            <h3 className="text-lg font-semibold">{plan.name}</h3>
+            {plan.priceSource === 'polar' ? (
+              <span className="rounded-full border px-2 py-0.5 text-[10px] text-muted-foreground">Polar</span>
+            ) : null}
+          </div>
           <p className="mt-1 text-sm text-muted-foreground">{plan.description}</p>
           <div className="mt-6 flex items-baseline gap-1">
-            <span className="text-4xl font-bold">${plan.price}</span>
+            <span className="text-4xl font-bold">{formatPrice(plan)}</span>
             {plan.price > 0 ? <span className="text-muted-foreground">/{plan.period}</span> : null}
           </div>
           <ul className="mt-6 flex-1 space-y-3">
@@ -54,7 +121,7 @@ export function PricingCards() {
               </Button>
             ) : (
               <Button
-                href={appLoginUrl('/login')}
+                href={appLoginUrl('/settings?tab=billing')}
                 external
                 variant={plan.highlighted ? 'primary' : 'secondary'}
                 pill
@@ -64,8 +131,8 @@ export function PricingCards() {
               </Button>
             )}
           </div>
-          {plan.stripePriceId === null ? (
-            <p className="mt-3 text-center text-xs text-muted-foreground">Stripe checkout coming soon</p>
+          {plan.id !== ('agency' as PlanId) ? (
+            <p className="mt-3 text-center text-xs text-muted-foreground">Checkout powered by Polar</p>
           ) : null}
         </motion.div>
       ))}
@@ -78,7 +145,7 @@ export function PricingFaq() {
     <div className="glass mt-16 rounded-2xl p-8">
       <h3 className="text-lg font-semibold">Questions about pricing?</h3>
       <p className="mt-2 text-sm text-muted-foreground">
-        Payments are not live yet. Join the waitlist or contact us for early access pricing.
+        Paid plans checkout through Polar inside the app. Agency plans can still talk to sales first.
       </p>
       <div className="mt-6 max-w-md">
         <LeadForm type="waitlist" plan="pricing" />

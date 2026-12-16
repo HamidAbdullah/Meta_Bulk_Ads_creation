@@ -563,7 +563,7 @@ export default function MetaAssetsContent() {
         pictureUrl: primaryFb.pictureUrl,
       });
     }
-  }, [primaryFb?.id, primaryFb?.name, primaryFb?.email, primaryFb?.pictureUrl]);
+  }, [primaryFb]);
 
   return (
     <div className="space-y-8 max-w-4xl">

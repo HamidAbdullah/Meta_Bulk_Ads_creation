@@ -24,7 +24,6 @@ import type { FacebookOAuthDebugResponse } from './facebook-oauth-debug.types';
 import {
   FacebookAuthHttpException,
   type FacebookAuthStep,
-  isDevelopmentEnv,
   toFacebookAuthException,
 } from './facebook-auth.errors';
 import {
@@ -240,7 +239,6 @@ export class FacebookAuthService {
       userId = await this.runStep('resolve_user', async () =>
         this.findOrCreateUser(
           identity.facebookUserId,
-          dto.email ?? identity.email,
           dto.name ?? identity.name,
         ),
       );
@@ -565,7 +563,6 @@ export class FacebookAuthService {
 
   private async findOrCreateUser(
     facebookUserId: string,
-    email?: string,
     name?: string,
   ): Promise<string> {
     const existing = await this.prisma.facebookAccount.findFirst({
@@ -588,10 +585,10 @@ export class FacebookAuthService {
       );
     }
 
-    const safeEmail =
-      email && !email.endsWith('@facebook.com')
-        ? email.trim().toLowerCase()
-        : `fb_${facebookUserId}@facebook.bulkads.local`;
+    // Never merge a Facebook identity into an existing account by email alone.
+    // Legacy non-Facebook accounts must remain separate until an explicit,
+    // authenticated account-linking flow is introduced.
+    const safeEmail = `fb_${facebookUserId}@facebook.bulkads.local`;
 
     const [firstName, ...rest] = (name ?? 'Facebook User').split(' ');
     const passwordHash = await bcrypt.hash(randomBytes(32).toString('hex'), 12);

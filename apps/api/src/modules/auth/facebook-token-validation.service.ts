@@ -2,7 +2,6 @@ import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { MetaApiService } from '../meta/meta-api.service';
 import { FirebaseIdTokenService } from './firebase-id-token.service';
 import { FacebookAuthDto } from './dto/facebook-auth.dto';
-import { isMockMeta } from '../../config/local.config';
 
 export interface ValidatedFacebookIdentity {
   facebookUserId: string;
@@ -22,28 +21,10 @@ export class FacebookTokenValidationService {
     private firebaseIdToken: FirebaseIdTokenService,
   ) {}
 
-  /**
-   * Legacy Firebase Facebook login validation. BYOT Meta validation is performed
-   * via /meta/connect-token; this path never uses app tokens or debug_token.
-   */
+  /** Verify Firebase provider identity and the Facebook Graph user token. */
   async validateLogin(dto: FacebookAuthDto): Promise<ValidatedFacebookIdentity> {
     const verifiedVia: ValidatedFacebookIdentity['verifiedVia'] = [];
     const warnings: string[] = [];
-
-    const identityFromDto = (): ValidatedFacebookIdentity => ({
-      facebookUserId: dto.facebookUserId,
-      name: dto.name,
-      email: dto.email,
-      pictureUrl: dto.avatar ?? dto.pictureUrl,
-      verifiedVia,
-      warnings,
-    });
-
-    // Skip all external API calls when running in mock mode (local dev without real Meta creds)
-    if (isMockMeta()) {
-      verifiedVia.push('firebase');
-      return identityFromDto();
-    }
 
     await this.firebaseIdToken.verifyFacebookLogin({
       firebaseIdToken: dto.firebaseIdToken,

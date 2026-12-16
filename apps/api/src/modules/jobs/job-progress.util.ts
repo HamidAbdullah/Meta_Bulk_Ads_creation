@@ -82,7 +82,6 @@ export function toJobProgress(
 ): JobProgressEvent {
   const remaining = Math.max(0, job.totalCreatives - job.createdAds - job.failedAds);
   const adDone = job.createdAds + job.failedAds;
-  const adTotal = Math.max(job.totalCreatives, 1);
   const adProgressPercent =
     job.totalCreatives > 0 ? Math.round((adDone / job.totalCreatives) * 100) : 0;
 

@@ -5,6 +5,8 @@ import { createReadStream, promises as fs } from 'fs';
 import * as https from 'https';
 import { URL } from 'url';
 // form-data is CJS — default import breaks at runtime ("default is not a constructor")
+// form-data is CommonJS; its default import is not constructable at runtime.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 import FormData = require('form-data');
 import {
   withExponentialRetry,
@@ -73,6 +75,8 @@ export interface MetaInsightsRow {
   date_stop?: string;
   campaign_id?: string;
   campaign_name?: string;
+  adset_id?: string;
+  adset_name?: string;
   ad_id?: string;
   ad_name?: string;
   impressions?: string;
@@ -85,6 +89,8 @@ export interface MetaInsightsRow {
   ctr?: string;
   inline_link_clicks?: string;
   cost_per_inline_link_click?: string;
+  actions?: Array<{ action_type?: string; value?: string }>;
+  action_values?: Array<{ action_type?: string; value?: string }>;
 }
 
 export interface MetaPageInsightMetric {
@@ -96,7 +102,7 @@ export interface MetaPageInsightMetric {
 
 /** Marketing API + Page Insights field sets used by the dashboard */
 export const META_AD_INSIGHTS_FIELDS =
-  'impressions,clicks,spend,reach,frequency,cpc,cpm,ctr,inline_link_clicks,cost_per_inline_link_click,date_start,date_stop';
+  'impressions,clicks,spend,reach,frequency,cpc,cpm,ctr,inline_link_clicks,cost_per_inline_link_click,actions,action_values,date_start,date_stop';
 
 /** Meta deprecated page_impressions, page_engaged_users, page_fans — use current equivalents. */
 export const META_PAGE_INSIGHTS_METRICS = [
@@ -316,7 +322,7 @@ export class MetaApiService {
     }
 
     // Step 2: Fetch business-owned and client ad accounts via Business Managers
-    let businessAccounts: MetaAdAccount[] = [];
+    const businessAccounts: MetaAdAccount[] = [];
     try {
       const bizData = await this.graphGet<{ data: Array<{ id: string; name: string }> }>(
         accessToken,
@@ -584,7 +590,12 @@ export class MetaApiService {
           clicks: '380',
           spend: '156.42',
           reach: '9800',
+          frequency: '1.5',
           ctr: '3.05',
+          cpc: '0.41',
+          cpm: '12.56',
+          actions: [{ action_type: 'purchase', value: '12' }],
+          action_values: [{ action_type: 'purchase', value: '640.00' }],
         },
         {
           campaign_id: 'mock-campaign-2',
@@ -593,15 +604,104 @@ export class MetaApiService {
           clicks: '210',
           spend: '98.10',
           reach: '6100',
+          frequency: '3.2',
           ctr: '2.56',
+          cpc: '0.47',
+          cpm: '11.96',
+          actions: [{ action_type: 'purchase', value: '18' }],
+          action_values: [{ action_type: 'purchase', value: '820.00' }],
         },
       ];
     }
     const accountId = adAccountId.startsWith('act_') ? adAccountId : `act_${adAccountId}`;
     const query: Record<string, string> = {
-      fields: 'campaign_id,campaign_name,impressions,clicks,spend,reach,ctr,cpc,cpm,frequency,inline_link_clicks',
+      fields: 'campaign_id,campaign_name,impressions,clicks,spend,reach,ctr,cpc,cpm,frequency,inline_link_clicks,actions,action_values',
       level: 'campaign',
       limit: String(options.limit ?? 25),
+    };
+    if (options.timeRange) {
+      query.time_range = JSON.stringify(options.timeRange);
+    } else {
+      query.date_preset = datePreset;
+    }
+    const data = await this.graphGet<{ data: MetaInsightsRow[] }>(
+      accessToken,
+      `${accountId}/insights`,
+      query,
+      adAccountId,
+    );
+    return data.data ?? [];
+  }
+
+  /** Ad-set level insights for Audience Intelligence “By audience”. */
+  async getAdAccountAdSetInsights(
+    accessToken: string,
+    adAccountId: string,
+    options: {
+      datePreset?: MetaInsightsDatePreset;
+      timeRange?: MetaInsightsTimeRange;
+      limit?: number;
+    } = {},
+  ): Promise<MetaInsightsRow[]> {
+    const datePreset = normalizeMetaInsightsDatePreset(options.datePreset ?? 'last_7d');
+    if (isMockMeta()) {
+      return [
+        {
+          adset_id: 'mock-adset-1',
+          adset_name: 'Prospecting — Lookalike 1%',
+          campaign_id: 'mock-campaign-1',
+          campaign_name: 'Demo Campaign',
+          impressions: '9000',
+          clicks: '240',
+          spend: '110.00',
+          reach: '7200',
+          frequency: '1.4',
+          ctr: '2.67',
+          cpc: '0.46',
+          cpm: '12.22',
+          actions: [{ action_type: 'purchase', value: '8' }],
+          action_values: [{ action_type: 'purchase', value: '420.00' }],
+        },
+        {
+          adset_id: 'mock-adset-2',
+          adset_name: 'Retargeting — Cart abandoners',
+          campaign_id: 'mock-campaign-2',
+          campaign_name: 'Retargeting',
+          impressions: '5200',
+          clicks: '180',
+          spend: '72.00',
+          reach: '2100',
+          frequency: '3.8',
+          ctr: '3.46',
+          cpc: '0.40',
+          cpm: '13.85',
+          actions: [{ action_type: 'purchase', value: '14' }],
+          action_values: [{ action_type: 'purchase', value: '610.00' }],
+        },
+        {
+          adset_id: 'mock-adset-3',
+          adset_name: 'Retargeting — Site visitors 14d',
+          campaign_id: 'mock-campaign-2',
+          campaign_name: 'Retargeting',
+          impressions: '3000',
+          clicks: '90',
+          spend: '40.00',
+          reach: '1500',
+          frequency: '4.2',
+          ctr: '3.00',
+          cpc: '0.44',
+          cpm: '13.33',
+          actions: [{ action_type: 'purchase', value: '6' }],
+          action_values: [{ action_type: 'purchase', value: '250.00' }],
+        },
+      ];
+    }
+    const accountId = adAccountId.startsWith('act_') ? adAccountId : `act_${adAccountId}`;
+    const query: Record<string, string> = {
+      fields:
+        'adset_id,adset_name,campaign_id,campaign_name,impressions,clicks,spend,reach,ctr,cpc,cpm,frequency,inline_link_clicks,actions,action_values',
+      level: 'adset',
+      limit: String(options.limit ?? 50),
     };
     if (options.timeRange) {
       query.time_range = JSON.stringify(options.timeRange);

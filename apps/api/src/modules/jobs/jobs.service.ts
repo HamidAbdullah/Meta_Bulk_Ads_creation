@@ -2,7 +2,6 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
-  ForbiddenException,
   Logger,
 } from '@nestjs/common';
 import { JobStatus, MediaType, PublishStatus } from '@prisma/client';
@@ -14,6 +13,7 @@ import { MetaObjectiveService } from '../meta/meta-objective.service';
 import { parseOptionalMetaAccountDbId } from '../meta/meta-account-id.util';
 import { loadJobProgress, toJobProgress } from './job-progress.util';
 import type { AuthUser } from '../../common/decorators/current-user.decorator';
+import { CreditsService } from '../billing/credits.service';
 
 @Injectable()
 export class JobsService {
@@ -24,9 +24,11 @@ export class JobsService {
     private queueOrchestrator: QueueOrchestratorService,
     private progressGateway: JobProgressGateway,
     private metaObjectiveService: MetaObjectiveService,
+    private credits: CreditsService,
   ) {}
 
   async create(user: AuthUser, dto: CreateJobDto) {
+    await this.credits.assertFeature(user.orgId, 'bulkUpload');
     const metaAccount = await this.prisma.metaAccount.findFirst({
       where: { id: dto.metaAccountId, organizationId: user.orgId, userId: user.id, isActive: true },
     });
@@ -134,6 +136,12 @@ export class JobsService {
       throw new BadRequestException('Completed jobs cannot be cancelled');
     }
     await this.queueOrchestrator.cancelJob(id);
+    if (job.organizationId) {
+      await this.credits.refundJobRemainder({
+        organizationId: job.organizationId,
+        jobId: id,
+      });
+    }
     const updated = await this.prisma.uploadJob.update({
       where: { id },
       data: { status: JobStatus.CANCELLED, cancelledAt: new Date() },

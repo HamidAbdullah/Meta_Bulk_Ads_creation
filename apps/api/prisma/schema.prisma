@@ -1,5 +1,6 @@
 generator client {
   provider = "prisma-client-js"
+  output   = "../src/generated/prisma"
 }
 
 datasource db {
@@ -108,14 +109,46 @@ enum OrganizationRole {
   VIEWER
 }
 
+enum SubscriptionPlan {
+  FREE
+  STARTER
+  PRO
+  AGENCY
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  TRIALING
+  PAST_DUE
+  CANCELED
+  INCOMPLETE
+}
+
+enum BillingProvider {
+  INTERNAL
+  PADDLE
+  STRIPE
+  POLAR
+}
+
+enum TrialStatus {
+  NONE
+  ACTIVE
+  EXPIRED
+  CONVERTED
+}
+
 model Organization {
   id                    String               @id @default(uuid())
   name                  String
   slug                  String?              @unique
   selectedMetaAccountId String?              @map("selected_meta_account_id")
   selectedMetaAccount   MetaAccount?         @relation("OrgSelectedMetaAccount", fields: [selectedMetaAccountId], references: [id], onDelete: SetNull)
+  subscription          OrganizationSubscription?
   members               OrganizationMember[]
   usageRecords          UsageRecord[]
+  creditWallet          OrganizationCreditWallet?
+  creditTransactions    CreditTransaction[]
   metaAccounts          MetaAccount[]
   facebookAccounts      FacebookAccount[]
   metaBusinesses        MetaBusiness[]
@@ -125,11 +158,51 @@ model Organization {
   assets                Asset[]
   metaCreatives         MetaCreative[]
   metaAds               MetaAd[]
-  metaImageCache        MetaImageCache[]
-  createdAt             DateTime             @default(now()) @map("created_at")
-  updatedAt             DateTime             @updatedAt @map("updated_at")
+  metaImageCache          MetaImageCache[]
+  recommendations         Recommendation[]
+  economicsConfig         EconomicsConfig?
+  storeConnections        StoreConnection[]
+  pulseItems              PulseItem[]
+  watchdogSettings        WatchdogSetting[]
+  competitorWatchlist     CompetitorWatchlistEntry[]
+  autoApplyRules          AutoApplyRule[]
+  instantAudits           InstantAudit[]
+  trackingHealthSnapshots TrackingHealthSnapshot[]
+  createdAt               DateTime             @default(now()) @map("created_at")
+  updatedAt               DateTime             @updatedAt @map("updated_at")
 
   @@map("organizations")
+}
+
+model OrganizationSubscription {
+  id                   String             @id @default(uuid())
+  organizationId       String             @unique @map("organization_id")
+  organization         Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  plan                 SubscriptionPlan   @default(FREE)
+  status               SubscriptionStatus @default(ACTIVE)
+  provider             BillingProvider    @default(INTERNAL)
+  stripeCustomerId     String?            @map("stripe_customer_id")
+  stripeSubscriptionId String?            @map("stripe_subscription_id")
+  paddleCustomerId     String?            @map("paddle_customer_id")
+  paddleSubscriptionId String?            @map("paddle_subscription_id")
+  polarCustomerId      String?            @map("polar_customer_id")
+  polarSubscriptionId  String?            @unique @map("polar_subscription_id")
+  polarProductId       String?            @map("polar_product_id")
+  planDefinitionId     String?            @map("plan_definition_id")
+  trialStartDate       DateTime?          @map("trial_start_date")
+  trialEndDate         DateTime?          @map("trial_end_date")
+  trialStatus          TrialStatus        @default(NONE) @map("trial_status")
+  trialUsed            Boolean            @default(false) @map("trial_used")
+  currentPeriodStart   DateTime?          @map("current_period_start")
+  currentPeriodEnd     DateTime?          @map("current_period_end")
+  canceledAt           DateTime?          @map("canceled_at")
+  pausedAt             DateTime?          @map("paused_at")
+  createdAt            DateTime           @default(now()) @map("created_at")
+  updatedAt            DateTime           @updatedAt @map("updated_at")
+
+  @@index([polarCustomerId])
+  @@index([status])
+  @@map("organization_subscriptions")
 }
 
 model OrganizationMember {
@@ -163,6 +236,50 @@ model UsageRecord {
   @@unique([organizationId, period])
   @@index([organizationId])
   @@map("usage_records")
+}
+
+enum CreditTransactionType {
+  GRANT
+  RESERVE
+  COMMIT
+  REFUND
+  ADJUST
+  AI_SPEND
+}
+
+model OrganizationCreditWallet {
+  id             String       @id @default(uuid())
+  organizationId String       @unique @map("organization_id")
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  /// Spendable credits (not currently held for in-flight jobs).
+  balance        Int          @default(0)
+  /// Credits held for in-flight publish jobs (reserve → commit/refund).
+  reserved       Int          @default(0)
+  /// Billing period key for the last plan grant (YYYY-MM).
+  periodKey      String       @default("") @map("period_key")
+  createdAt      DateTime     @default(now()) @map("created_at")
+  updatedAt      DateTime     @updatedAt @map("updated_at")
+
+  @@map("organization_credit_wallets")
+}
+
+model CreditTransaction {
+  id             String                @id @default(uuid())
+  organizationId String                @map("organization_id")
+  organization   Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  type           CreditTransactionType
+  amount         Int
+  balanceAfter   Int                   @map("balance_after")
+  reservedAfter  Int                   @map("reserved_after")
+  idempotencyKey String?               @unique @map("idempotency_key")
+  referenceType  String?               @map("reference_type")
+  referenceId    String?               @map("reference_id")
+  metadata       Json?
+  createdAt      DateTime              @default(now()) @map("created_at")
+
+  @@index([organizationId, createdAt])
+  @@index([referenceType, referenceId])
+  @@map("credit_transactions")
 }
 
 model User {
@@ -610,4 +727,240 @@ model DeadLetterJob {
 
   @@index([queueName, createdAt])
   @@map("dead_letter_jobs")
+}
+
+// ─── AdPilot Phase 1 (PDD) ───────────────────────────────────────────────────
+
+enum RecommendationType {
+  SCALE
+  PAUSE
+  REFRESH
+  FIX
+}
+
+enum RecommendationStatus {
+  PENDING
+  APPROVED
+  DISMISSED
+  EXECUTED
+  ROLLED_BACK
+  FAILED
+}
+
+enum PulseRelevance {
+  AFFECTS_YOU
+  WORTH_WATCHING
+  LOW
+}
+
+enum StoreProvider {
+  SHOPIFY
+  MANUAL
+}
+
+enum CreativeAngle {
+  PROBLEM_SOLUTION
+  SOCIAL_PROOF
+  OFFER_LED
+  BRAND_STORY
+  UGC_TESTIMONIAL
+  UNKNOWN
+}
+
+model EconomicsConfig {
+  id              String       @id @default(uuid())
+  organizationId  String       @unique @map("organization_id")
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  marginPercent   Float?       @map("margin_percent")
+  cogsMode        String?      @map("cogs_mode")
+  breakevenRoas   Float?       @map("breakeven_roas")
+  targetCpa       Float?       @map("target_cpa")
+  currency        String       @default("USD")
+  spendCapDaily   Float?       @map("spend_cap_daily")
+  createdAt       DateTime     @default(now()) @map("created_at")
+  updatedAt       DateTime     @updatedAt @map("updated_at")
+
+  @@map("economics_configs")
+}
+
+model StoreConnection {
+  id             String        @id @default(uuid())
+  organizationId String        @map("organization_id")
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  provider       StoreProvider @default(SHOPIFY)
+  shopDomain     String?       @map("shop_domain")
+  status         String        @default("disconnected")
+  accessTokenEnc String?       @map("access_token_enc")
+  lastSyncedAt   DateTime?     @map("last_synced_at")
+  metadata       Json?
+  createdAt      DateTime      @default(now()) @map("created_at")
+  updatedAt      DateTime      @updatedAt @map("updated_at")
+
+  @@index([organizationId])
+  @@map("store_connections")
+}
+
+model Recommendation {
+  id                       String               @id @default(uuid())
+  organizationId           String               @map("organization_id")
+  organization             Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  metaAccountId            String?              @map("meta_account_id")
+  type                     RecommendationType
+  status                   RecommendationStatus @default(PENDING)
+  title                    String
+  summary                  String
+  evidence                 String
+  why                      String
+  changePayload            Json                 @map("change_payload")
+  changeSummary            String               @map("change_summary")
+  riskLevel                String               @map("risk_level")
+  riskNotes                String               @map("risk_notes")
+  reversible               Boolean              @default(true)
+  resetsLearning           Boolean              @default(false) @map("resets_learning")
+  estimatedMonthlyImpactUsd Float?              @map("estimated_monthly_impact_usd")
+  campaignMetaId           String?              @map("campaign_meta_id")
+  adSetMetaId              String?              @map("ad_set_meta_id")
+  beforeState              Json?                @map("before_state")
+  afterState               Json?                @map("after_state")
+  outcomeSummary           String?              @map("outcome_summary")
+  outcomePositive          Boolean?             @map("outcome_positive")
+  outcomeMeasuredAt        DateTime?            @map("outcome_measured_at")
+  dismissedAt              DateTime?            @map("dismissed_at")
+  approvedAt               DateTime?            @map("approved_at")
+  executedAt               DateTime?            @map("executed_at")
+  rolledBackAt             DateTime?            @map("rolled_back_at")
+  createdAt                DateTime             @default(now()) @map("created_at")
+  updatedAt                DateTime             @updatedAt @map("updated_at")
+
+  @@index([organizationId, status, createdAt])
+  @@index([organizationId, metaAccountId, status])
+  @@map("recommendations")
+}
+
+model AutoApplyRule {
+  id               String             @id @default(uuid())
+  organizationId   String             @map("organization_id")
+  organization     Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  campaignMetaId   String?            @map("campaign_meta_id")
+  recommendationType RecommendationType @map("recommendation_type")
+  enabled          Boolean            @default(false)
+  createdAt        DateTime           @default(now()) @map("created_at")
+  updatedAt        DateTime           @updatedAt @map("updated_at")
+
+  @@unique([organizationId, campaignMetaId, recommendationType])
+  @@index([organizationId])
+  @@map("auto_apply_rules")
+}
+
+model PulseItem {
+  id             String         @id @default(uuid())
+  organizationId String?        @map("organization_id")
+  organization   Organization?  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  externalKey    String         @map("external_key")
+  title          String
+  summary        String
+  publishedAt    DateTime       @map("published_at")
+  relevance      PulseRelevance @default(LOW)
+  impactSummary  String?        @map("impact_summary")
+  actionHref     String?        @map("action_href")
+  sourceUrl      String?        @map("source_url")
+  metadata       Json?
+  createdAt      DateTime       @default(now()) @map("created_at")
+  updatedAt      DateTime       @updatedAt @map("updated_at")
+
+  @@unique([organizationId, externalKey])
+  @@index([organizationId, relevance, publishedAt])
+  @@map("pulse_items")
+}
+
+model WatchdogSetting {
+  id               String       @id @default(uuid())
+  organizationId   String       @map("organization_id")
+  organization     Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  metaAccountId    String       @map("meta_account_id")
+  entityType       String       @map("entity_type")
+  entityMetaId     String       @map("entity_meta_id")
+  settingKey       String       @map("setting_key")
+  intendedValue    String       @map("intended_value")
+  currentValue     String?      @map("current_value")
+  lastChangedAt    DateTime?    @map("last_changed_at")
+  lastChangedBy    String?      @map("last_changed_by")
+  locked           Boolean      @default(true)
+  createdAt        DateTime     @default(now()) @map("created_at")
+  updatedAt        DateTime     @updatedAt @map("updated_at")
+
+  @@unique([organizationId, metaAccountId, entityMetaId, settingKey])
+  @@index([organizationId, metaAccountId])
+  @@map("watchdog_settings")
+}
+
+model CompetitorWatchlistEntry {
+  id             String       @id @default(uuid())
+  organizationId String       @map("organization_id")
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  pageId         String       @map("page_id")
+  pageName       String       @map("page_name")
+  pageUrl        String?      @map("page_url")
+  active         Boolean      @default(true)
+  lastCheckedAt  DateTime?    @map("last_checked_at")
+  createdAt      DateTime     @default(now()) @map("created_at")
+  updatedAt      DateTime     @updatedAt @map("updated_at")
+
+  @@unique([organizationId, pageId])
+  @@index([organizationId])
+  @@map("competitor_watchlist")
+}
+
+model InstantAudit {
+  id             String       @id @default(uuid())
+  organizationId String       @map("organization_id")
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  metaAccountId  String?      @map("meta_account_id")
+  status         String       @default("pending")
+  findings       Json?
+  score          Int?
+  completedAt    DateTime?    @map("completed_at")
+  createdAt      DateTime     @default(now()) @map("created_at")
+  updatedAt      DateTime     @updatedAt @map("updated_at")
+
+  @@index([organizationId, createdAt])
+  @@map("instant_audits")
+}
+
+model TrackingHealthSnapshot {
+  id                   String       @id @default(uuid())
+  organizationId       String       @map("organization_id")
+  organization         Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  metaAccountId        String?      @map("meta_account_id")
+  pixelConfigured      Boolean      @default(false) @map("pixel_configured")
+  capiConfigured       Boolean      @default(false) @map("capi_configured")
+  dedupHealthy         Boolean?     @map("dedup_healthy")
+  metaPurchases7d      Int?         @map("meta_purchases_7d")
+  storePurchases7d     Int?         @map("store_purchases_7d")
+  mismatchPct          Float?       @map("mismatch_pct")
+  status               String       @default("unknown")
+  details              Json?
+  createdAt            DateTime     @default(now()) @map("created_at")
+
+  @@index([organizationId, createdAt])
+  @@map("tracking_health_snapshots")
+}
+
+model CreativeIntelligenceMeta {
+  id             String         @id @default(uuid())
+  organizationId String         @map("organization_id")
+  metaAdId       String         @map("meta_ad_id")
+  angle          CreativeAngle  @default(UNKNOWN)
+  format         String         @default("unknown")
+  hookType       String?        @map("hook_type")
+  healthState    String?        @map("health_state")
+  daysLive       Int?           @map("days_live")
+  baselineCtr    Float?         @map("baseline_ctr")
+  baselineCpa    Float?         @map("baseline_cpa")
+  updatedAt      DateTime       @updatedAt @map("updated_at")
+  createdAt      DateTime       @default(now()) @map("created_at")
+
+  @@unique([organizationId, metaAdId])
+  @@index([organizationId, angle])
+  @@map("creative_intelligence_meta")
 }

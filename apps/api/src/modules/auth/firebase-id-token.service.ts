@@ -66,25 +66,6 @@ export class FirebaseIdTokenService {
   }
 
   /**
-   * Verify a Firebase email/password ID token via Identity Toolkit.
-   */
-  async verifyIdToken(idToken: string): Promise<{
-    firebaseUid: string;
-    email?: string;
-    displayName?: string;
-    emailVerified?: boolean;
-  }> {
-    const user = await this.lookupIdToken(idToken);
-
-    return {
-      firebaseUid: user.localId!,
-      email: user.email,
-      displayName: user.displayName,
-      emailVerified: user.emailVerified,
-    };
-  }
-
-  /**
    * Verify Firebase ID token via Identity Toolkit (no Meta app secret required).
    */
   async verifyFacebookLogin(params: {

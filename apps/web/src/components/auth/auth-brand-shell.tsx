@@ -16,9 +16,9 @@ type Feature = {
 
 const features: Feature[] = [
   { icon: Upload, title: 'Bulk ad creation', desc: 'Prepare high-volume campaign uploads' },
-  { icon: Layers, title: 'Account ready', desc: 'Profile storage backed by Supabase' },
+  { icon: Layers, title: 'Account ready', desc: 'Facebook identity with a private workspace' },
   { icon: BarChart3, title: 'Campaign control', desc: 'Track jobs and campaign activity' },
-  { icon: Zap, title: 'Email auth', desc: 'Firebase email and password sign-in' },
+  { icon: Zap, title: 'Facebook sign-in', desc: 'One secure identity provider' },
 ];
 
 export function AuthBrandShell({ children }: { children: React.ReactNode }) {
@@ -43,7 +43,7 @@ export function AuthBrandShell({ children }: { children: React.ReactNode }) {
             Sign in to build Meta ads at scale.
           </h1>
           <p className="mt-4 max-w-md text-lg text-white/78">
-            Email authentication is live now. Meta/Facebook OAuth is prepared for the next phase.
+            Sign in with Facebook, then connect business assets separately when you are ready.
           </p>
         </div>
 

@@ -1,13 +1,9 @@
-import { Body, Controller, Get, NotFoundException, Post, Req, Headers } from '@nestjs/common';
+import { Body, Controller, Get, NotFoundException, Post, Headers } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
-import { Request } from 'express';
 import { AuthService } from './auth.service';
 import { FacebookAuthService } from './facebook-auth.service';
-import { LoginDto } from './dto/login.dto';
-import { RegisterDto } from './dto/register.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { FacebookAuthDto } from './dto/facebook-auth.dto';
-import { FirebaseEmailAuthDto } from './dto/firebase-email-auth.dto';
 import { Public } from '../../common/decorators/public.decorator';
 import { CurrentUser, AuthUser } from '../../common/decorators/current-user.decorator';
 
@@ -18,27 +14,6 @@ export class AuthController {
     private authService: AuthService,
     private facebookAuthService: FacebookAuthService,
   ) {}
-
-  @Public()
-  @Post('register')
-  @ApiOperation({ summary: 'Register new user' })
-  register(@Body() dto: RegisterDto) {
-    return this.authService.register(dto);
-  }
-
-  @Public()
-  @Post('login')
-  @ApiOperation({ summary: 'Login with email and password' })
-  login(@Body() dto: LoginDto, @Req() req: Request) {
-    return this.authService.login(dto, req.ip, req.headers['user-agent']);
-  }
-
-  @Public()
-  @Post('firebase-email')
-  @ApiOperation({ summary: 'Create app session from Firebase email authentication' })
-  firebaseEmailLogin(@Body() dto: FirebaseEmailAuthDto, @Req() req: Request) {
-    return this.authService.firebaseEmailLogin(dto, req.ip, req.headers['user-agent']);
-  }
 
   @Public()
   @Post('refresh')

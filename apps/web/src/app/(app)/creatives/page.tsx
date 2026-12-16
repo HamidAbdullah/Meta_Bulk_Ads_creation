@@ -129,7 +129,7 @@ export default function CreativesPage() {
     staleTime: 30_000,
   });
 
-  const items = data?.items ?? [];
+  const items = useMemo(() => data?.items ?? [], [data?.items]);
   const pages = totalPages(data?.total ?? 0, 50);
   const counts = useMemo(() => countByTab(items), [items]);
   const filtered = useMemo(() => filterCreatives(items, tab, search), [items, tab, search]);

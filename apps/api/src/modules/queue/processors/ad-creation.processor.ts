@@ -9,6 +9,7 @@ import { MetaService } from '../../meta/meta.service';
 import { JobsService } from '../../jobs/jobs.service';
 import { JobCompletionService } from '../job-completion.service';
 import { JobLogService } from '../../jobs/job-log.service';
+import { CreditsService } from '../../billing/credits.service';
 
 interface AdCreationPayload {
   jobId: string;
@@ -26,6 +27,7 @@ export class AdCreationProcessor extends WorkerHost {
     private jobsService: JobsService,
     private jobCompletion: JobCompletionService,
     private jobLog: JobLogService,
+    private credits: CreditsService,
   ) {
     super();
   }
@@ -79,6 +81,15 @@ export class AdCreationProcessor extends WorkerHost {
       where: { id: jobId },
       data: { createdAds: { increment: 1 } },
     });
+
+    if (uploadJob.organizationId) {
+      await this.credits.commitCreative({
+        organizationId: uploadJob.organizationId,
+        jobId,
+        creativeGroupId,
+        mediaType: uploadJob.mediaType,
+      });
+    }
 
     await this.jobLog.log(jobId, `Meta ad created for ${group.index}`, {
       category: 'ad_creation',
