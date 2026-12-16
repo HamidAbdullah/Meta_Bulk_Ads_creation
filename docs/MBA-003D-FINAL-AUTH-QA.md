@@ -38,6 +38,10 @@ effectiveScopes: Array(7)
 
 Firebase exposes this generic code when the provider popup closes without completing. The runtime evidence showed that the app was requesting seven business permissions during the initial identity login while `NEXT_PUBLIC_FACEBOOK_LOGIN_CONFIG_ID` was absent. Meta can close that popup when the app/permission/configuration combination is not eligible; Firebase does not preserve the provider error in this code path.
 
+### Webpack runtime error
+
+The reported `__webpack_modules__[moduleId] is not a function` error was reproduced in the Next.js development server after a production build had left stale `.next` artifacts. Removing only the generated `apps/web/.next` cache and restarting the dev server resolved it; a fresh `/login` request now returns HTTP 200.
+
 ## Fixes implemented
 
 - Initial Facebook authentication now requests identity scopes only: `public_profile` and `email`.
