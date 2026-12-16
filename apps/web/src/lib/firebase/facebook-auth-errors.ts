@@ -12,9 +12,10 @@ const INVALID_OAUTH_TOKEN_PATTERN =
   /invalid oauth access token|error validating application|invalid access_token|malformed or has expired/i;
 
 function firebaseCredentialHint(): string {
+  const metaAppId = process.env.NEXT_PUBLIC_META_APP_ID?.trim() || 'the configured Meta App ID';
   if (typeof window === 'undefined') {
     return (
-      'Check Firebase Console → Authentication → Facebook: App ID 1324758725691114 and App Secret must match Meta → Settings → Basic exactly.'
+      `Check Firebase Console → Authentication → Facebook: ${metaAppId} and its App Secret must match Meta → Settings → Basic exactly.`
     );
   }
   const { protocol, hostname, origin } = window.location;
@@ -26,7 +27,7 @@ function firebaseCredentialHint(): string {
 
   if (protocol === 'https:') {
     return (
-      `Firebase could not verify the Facebook token (App ID 1324758725691114). ` +
+      `Firebase could not verify the Facebook token for ${metaAppId}. ` +
       `Most often the App Secret in Firebase → Authentication → Facebook does not match Meta → Settings → Basic. ` +
       domainSteps +
       `If Meta Developer shows a rate limit, wait until it clears and retry at ${loginUrl}.`

@@ -98,8 +98,8 @@ export class FacebookAuthService {
 
   async getDebugInfo(): Promise<FacebookOAuthDebugResponse> {
     const projectId =
-      this.config.get<string>('FIREBASE_PROJECT_ID')?.trim() ||
       this.config.get<string>('NEXT_PUBLIC_FIREBASE_PROJECT_ID')?.trim() ||
+      this.config.get<string>('FIREBASE_PROJECT_ID')?.trim() ||
       'meta-bulkads';
     const frontendUrl = this.config.get<string>('FRONTEND_URL')?.trim() || 'http://localhost:3000';
     const callbackUrl = `https://${projectId}.firebaseapp.com/__/auth/handler`;
@@ -125,6 +125,13 @@ export class FacebookAuthService {
 
     const issues: string[] = [];
     const warnings: string[] = [];
+    const metaAppId =
+      this.config.get<string>('META_APP_ID')?.trim() ||
+      this.config.get<string>('NEXT_PUBLIC_META_APP_ID')?.trim() ||
+      null;
+    const metaAppSecret = this.config.get<string>('META_APP_SECRET')?.trim() || null;
+    const facebookLoginConfigId =
+      this.config.get<string>('NEXT_PUBLIC_FACEBOOK_LOGIN_CONFIG_ID')?.trim() || null;
     if (!projectId) issues.push('FIREBASE_PROJECT_ID is missing');
     if (!this.config.get<string>('JWT_SECRET')?.trim()) {
       issues.push('JWT_SECRET is missing in .env');
@@ -138,6 +145,11 @@ export class FacebookAuthService {
     }
 
     warnings.push('Meta connection uses BYOT: paste a Facebook User access token under Meta Assets.');
+    if (!facebookLoginConfigId) {
+      warnings.push(
+        'NEXT_PUBLIC_FACEBOOK_LOGIN_CONFIG_ID is not configured; Firebase will request direct Facebook scopes instead of a Login for Business configuration.',
+      );
+    }
 
     let databaseReachable = false;
     let operatorRoleSeeded = false;
@@ -158,9 +170,10 @@ export class FacebookAuthService {
 
     return {
       firebaseConfigured,
-      facebookProviderEnabled: false,
-      facebookAppIdPresent: false,
-      facebookAppId: null,
+      facebookProviderEnabled: Boolean(metaAppId && metaAppSecret),
+      facebookAppIdPresent: Boolean(metaAppId),
+      facebookAppId: metaAppId,
+      facebookLoginConfigIdPresent: Boolean(facebookLoginConfigId),
       firebaseProjectId: projectId,
       callbackUrl,
       requestedScopes: [...FIREBASE_LOGIN_SCOPES],
@@ -172,10 +185,10 @@ export class FacebookAuthService {
       issues,
       warnings,
       checklist: {
-        metaAppIdInEnv: false,
-        metaAppSecretInEnv: false,
-        firebaseRedirectUriInMeta: true,
-        webOAuthLoginEnabled: true,
+        metaAppIdInEnv: Boolean(metaAppId),
+        metaAppSecretInEnv: Boolean(metaAppSecret),
+        firebaseRedirectUriInMeta: Boolean(projectId),
+        webOAuthLoginEnabled: firebaseConfigured,
         localhostInAppDomains: true,
         localhostInFirebaseAuthorizedDomains: true,
       },
@@ -191,9 +204,9 @@ export class FacebookAuthService {
           this.config.get<string>('TOKEN_ENCRYPTION_KEY')?.trim() ||
             this.config.get<string>('JWT_SECRET')?.trim(),
         ),
-        metaAppId: null,
-        metaAppSecretConfigured: false,
-        metaAppSecretLength: null,
+        metaAppId,
+        metaAppSecretConfigured: Boolean(metaAppSecret),
+        metaAppSecretLength: metaAppSecret?.length ?? null,
         appSecretProofNote: 'BYOT mode never sends appsecret_proof or app tokens.',
       },
     };
@@ -208,7 +221,10 @@ export class FacebookAuthService {
    * Personal/provider data is removed while shared workspace records remain
    * available to other organization members.
    */
-  async processDataDeletionCallback(signedRequest: string) {
+  async processDataDeletionCallback(
+    signedRequest: string,
+    source: 'facebook_data_deletion' | 'facebook_deauthorization' = 'facebook_data_deletion',
+  ) {
     const facebookUserId = this.verifyMetaSignedRequest(signedRequest);
     const confirmationCode = randomBytes(16).toString('hex');
     const account = await this.prisma.facebookAccount.findFirst({
@@ -217,7 +233,7 @@ export class FacebookAuthService {
     });
 
     if (account) {
-      await this.anonymizeAndRevokeUser(account.userId, confirmationCode);
+      await this.anonymizeAndRevokeUser(account.userId, confirmationCode, source);
     }
 
     const frontendUrl =
@@ -272,7 +288,11 @@ export class FacebookAuthService {
     return payload.user_id;
   }
 
-  private async anonymizeAndRevokeUser(userId: string, confirmationCode: string): Promise<void> {
+  private async anonymizeAndRevokeUser(
+    userId: string,
+    confirmationCode: string,
+    source: 'self_service' | 'facebook_data_deletion' | 'facebook_deauthorization' = 'self_service',
+  ): Promise<void> {
     const tombstone = this.encryption.encrypt(`revoked:${randomUUID()}`);
     const anonymizedEmail = `deleted-${randomUUID()}@deleted.invalid`;
     const passwordHash = await bcrypt.hash(randomBytes(32).toString('hex'), 12);
@@ -298,7 +318,7 @@ export class FacebookAuthService {
         data: {
           action: 'ACCOUNT_DATA_DELETED',
           resource: 'User',
-          metadata: { confirmationCode, source: 'facebook_data_deletion' },
+          metadata: { confirmationCode, source },
         },
       });
     });

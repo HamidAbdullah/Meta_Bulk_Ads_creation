@@ -75,4 +75,17 @@ export class AuthController {
     }
     return this.facebookAuthService.processDataDeletionCallback(body.signed_request);
   }
+
+  @Public()
+  @Post('facebook/deauthorize')
+  @ApiOperation({ summary: 'Meta signed deauthorization callback' })
+  facebookDeauthorization(@Body() body: { signed_request?: string }) {
+    if (!body.signed_request) {
+      throw new NotFoundException('signed_request is required');
+    }
+    return this.facebookAuthService.processDataDeletionCallback(
+      body.signed_request,
+      'facebook_deauthorization',
+    );
+  }
 }

@@ -3,6 +3,7 @@ export interface FacebookOAuthDebugResponse {
   facebookProviderEnabled: boolean;
   facebookAppIdPresent: boolean;
   facebookAppId: string | null;
+  facebookLoginConfigIdPresent: boolean;
   firebaseProjectId: string;
   callbackUrl: string;
   /** Scopes sent during Firebase Facebook popup (login) */
