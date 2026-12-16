@@ -130,6 +130,6 @@ Live verification: **2/10 provisionally evidenced; 8/10 pending owner/dashboard 
 
 Not production-ready and not approved for merge. Infrastructure QA is passing locally, but live Facebook provider configuration, owner consent, Meta dashboard callback verification, live security regression tests, legal approval, and PR/CEO review remain outstanding.
 
-Implementation commit SHA: `99f6348`; final report commit SHA: `74f36d6`.
+Implementation commit SHA: `99f6348`; the report is included in subsequent report-only commits on the same pushed branch.
 
 PR URL: no PR was created because the connected GitHub integration returned HTTP 403 (`Resource not accessible by integration`). The manual PR URL is [Create pull request](https://github.com/HamidAbdullah/Meta_Bulk_Ads_creation/pull/new/feature/mba-003b-live-auth). No merge was performed; CEO acceptance remains required.
